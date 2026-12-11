@@ -1,0 +1,14 @@
+[package]
+name = "tiza-core"
+description = "Núcleo de Tiza: documento CRDT del tablero, formato .tiza y reconocimiento de trazos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+yrs = { version = "0.28.2", optional = true }
+
+[features]
+default = ["doc"]
+doc = ["dep:yrs"]

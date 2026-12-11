@@ -1,0 +1,450 @@
+// Dibujo del tablero en Canvas2D. Se usa para la pantalla y para exportar.
+import { app } from './app';
+import { bounds, intersects, linePoints, type Board, type El, type Rect, type ShapeKind } from './model';
+
+export const FONT_FALLBACK = 'system-ui, "Noto Sans", "Segoe UI", sans-serif';
+
+export function fontOf(e: El, size: number): string {
+  return `${e.italic ? 'italic ' : ''}${e.bold ? 700 : 400} ${size}px "${e.font ?? 'Noto Sans'}", ${FONT_FALLBACK}`;
+}
+
+// --- texto ---------------------------------------------------------------
+
+const measureCtx = document.createElement('canvas').getContext('2d')!;
+const wrapCache = new Map<string, string[]>();
+
+export function wrap(text: string, font: string, maxW: number): string[] {
+  const key = `${font}|${maxW | 0}|${text}`;
+  const hit = wrapCache.get(key);
+  if (hit) return hit;
+  measureCtx.font = font;
+  const out: string[] = [];
+  for (const para of text.split('\n')) {
+    const words = para.split(/(\s+)/);
+    let line = '';
+    for (const w of words) {
+      const test = line + w;
+      if (measureCtx.measureText(test).width <= maxW || !line) {
+        // palabra más larga que el ancho: se corta por letras
+        if (!line && measureCtx.measureText(w).width > maxW && w.trim()) {
+          let chunk = '';
+          for (const ch of w) {
+            if (measureCtx.measureText(chunk + ch).width > maxW && chunk) { out.push(chunk); chunk = ''; }
+            chunk += ch;
+          }
+          line = chunk;
+        } else line = test;
+      } else {
+        out.push(line.trimEnd());
+        line = w.trimStart();
+      }
+    }
+    out.push(line.trimEnd());
+  }
+  if (wrapCache.size > 4000) wrapCache.clear();
+  wrapCache.set(key, out);
+  return out;
+}
+
+export function textWidth(text: string, font: string): number {
+  measureCtx.font = font;
+  return Math.max(...text.split('\n').map((l) => measureCtx.measureText(l).width), 0);
+}
+
+const autoCache = new Map<string, number>();
+
+/** Tamaño de letra automático de las notas: el mayor que entra. */
+export function autoSize(e: El, maxW: number, maxH: number): number {
+  const text = e.text ?? '';
+  const key = `${text}|${maxW | 0}|${maxH | 0}|${e.bold}|${e.font}|${e.list}`;
+  const c = autoCache.get(key);
+  if (c) return c;
+  let size = 48;
+  const lh = e.lineHeight ?? 1.3;
+  while (size > 6) {
+    const lines = wrap(listify(e, text), fontOf(e, size), maxW);
+    if (lines.length * size * lh <= maxH && lines.every((l) => textWidth(l, fontOf(e, size)) <= maxW + 1)) break;
+    size -= size > 20 ? 2 : 1;
+  }
+  if (autoCache.size > 2000) autoCache.clear();
+  autoCache.set(key, size);
+  return size;
+}
+
+function listify(e: El, t: string) {
+  return e.list ? t.split('\n').map((l) => '•  ' + l).join('\n') : t;
+}
+
+export const TEXT_PAD = 8;
+
+export function textSize(e: El): number {
+  if (e.type === 'sticky' && !e.fontSize) return autoSize(e, e.w - 24, e.h - 24);
+  return e.fontSize || (e.type === 'text' ? 16 : 14);
+}
+
+/** Alto que necesita un texto para su ancho (los textos crecen hacia abajo). */
+export function textHeight(e: El): number {
+  const size = textSize(e);
+  const lines = wrap(listify(e, e.text || ' '), fontOf(e, size), Math.max(10, e.w - TEXT_PAD * 2));
+  return Math.ceil(lines.length * size * (e.lineHeight ?? 1.4) + TEXT_PAD * 2);
+}
+
+function drawText(ctx: CanvasRenderingContext2D, e: El, box: Rect, pad: number, defaultV: 'top' | 'middle') {
+  const text = e.text;
+  if (!text || app.editing === e.id) return;
+  const size = textSize(e);
+  const font = fontOf(e, size);
+  const lh = size * (e.lineHeight ?? (e.type === 'text' ? 1.4 : 1.3));
+  const maxW = Math.max(10, box.w - pad * 2);
+  const lines = wrap(listify(e, text), font, maxW);
+  const total = lines.length * lh;
+  const v = e.valign ?? defaultV;
+  let y = box.y + pad + (v === 'middle' ? (box.h - pad * 2 - total) / 2 : v === 'bottom' ? box.h - pad * 2 - total : 0);
+  const align = e.align ?? (e.type === 'text' ? 'left' : 'center');
+  ctx.font = font;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = align;
+  const x = align === 'left' ? box.x + pad : align === 'right' ? box.x + box.w - pad : box.x + box.w / 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(box.x, box.y, box.w, box.h);
+  if (e.type !== 'text') ctx.clip();
+  for (const line of lines) {
+    const lw = ctx.measureText(line).width;
+    const lx = align === 'left' ? x : align === 'right' ? x - lw : x - lw / 2;
+    if (e.highlight && line) {
+      ctx.fillStyle = e.highlight;
+      ctx.fillRect(lx - 1, y, lw + 2, lh);
+    }
+    ctx.fillStyle = e.color ?? (e.type === 'sticky' && e.fill === '#1f1f1f' ? '#ffffff' : '#1a1a1a');
+    ctx.fillText(line, x, y + lh / 2);
+    if (e.underline || e.strike) {
+      ctx.fillRect(lx, e.strike ? y + lh / 2 : y + lh / 2 + size * 0.55, lw, Math.max(1, size / 14));
+    }
+    y += lh;
+  }
+  ctx.restore();
+}
+
+// --- formas --------------------------------------------------------------
+
+export function shapePath(ctx: CanvasRenderingContext2D | Path2D, kind: ShapeKind, x: number, y: number, w: number, h: number) {
+  const p = ctx;
+  const poly = (pts: [number, number][]) => {
+    p.moveTo(x + pts[0][0] * w, y + pts[0][1] * h);
+    for (const [a, b] of pts.slice(1)) p.lineTo(x + a * w, y + b * h);
+    p.closePath();
+  };
+  switch (kind) {
+    case 'ellipse': p.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); break;
+    case 'round': p.roundRect(x, y, w, h, Math.min(w, h) * 0.18); break;
+    case 'diamond': poly([[0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]]); break;
+    case 'triangle': poly([[0.5, 0], [1, 1], [0, 1]]); break;
+    case 'parallelogram': poly([[0.22, 0], [1, 0], [0.78, 1], [0, 1]]); break;
+    case 'trapezoid': poly([[0.2, 0], [0.8, 0], [1, 1], [0, 1]]); break;
+    case 'hexagon': poly([[0.25, 0], [0.75, 0], [1, 0.5], [0.75, 1], [0.25, 1], [0, 0.5]]); break;
+    case 'pentagon': poly([[0.5, 0], [1, 0.38], [0.81, 1], [0.19, 1], [0, 0.38]]); break;
+    case 'octagon': poly([[0.3, 0], [0.7, 0], [1, 0.3], [1, 0.7], [0.7, 1], [0.3, 1], [0, 0.7], [0, 0.3]]); break;
+    case 'arrow': poly([[0, 0.25], [0.6, 0.25], [0.6, 0], [1, 0.5], [0.6, 1], [0.6, 0.75], [0, 0.75]]); break;
+    case 'cross': poly([[0.33, 0], [0.67, 0], [0.67, 0.33], [1, 0.33], [1, 0.67], [0.67, 0.67], [0.67, 1], [0.33, 1], [0.33, 0.67], [0, 0.67], [0, 0.33], [0.33, 0.33]]); break;
+    case 'bubble': {
+      const r = Math.min(w, h) * 0.12, bh = h * 0.8;
+      p.moveTo(x + r, y);
+      p.arcTo(x + w, y, x + w, y + bh, r);
+      p.arcTo(x + w, y + bh, x, y + bh, r);
+      p.lineTo(x + w * 0.35, y + bh);
+      p.lineTo(x + w * 0.18, y + h);
+      p.lineTo(x + w * 0.2, y + bh);
+      p.arcTo(x, y + bh, x, y, r);
+      p.arcTo(x, y, x + w, y, r);
+      p.closePath();
+      break;
+    }
+    case 'star': {
+      const cx = x + w / 2, cy = y + h / 2;
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const r = i % 2 ? 0.4 : 1;
+        const px = cx + Math.cos(a) * (w / 2) * r, py = cy + Math.sin(a) * (h / 2) * r * 1.05 + h * 0.03;
+        if (i) p.lineTo(px, py); else p.moveTo(px, py);
+      }
+      p.closePath();
+      break;
+    }
+    case 'cylinder': {
+      const ry = Math.min(h * 0.12, w * 0.25);
+      p.moveTo(x, y + ry);
+      p.ellipse(x + w / 2, y + ry, w / 2, ry, 0, Math.PI, 0, false);
+      p.lineTo(x + w, y + h - ry);
+      p.ellipse(x + w / 2, y + h - ry, w / 2, ry, 0, 0, Math.PI, false);
+      p.closePath();
+      p.moveTo(x + w, y + ry);
+      p.ellipse(x + w / 2, y + ry, w / 2, ry, 0, 0, Math.PI, false);
+      break;
+    }
+    case 'cloud': {
+      const bumps: [number, number, number][] = [[0.25, 0.55, 0.22], [0.42, 0.35, 0.24], [0.65, 0.38, 0.22], [0.8, 0.58, 0.18], [0.55, 0.68, 0.22], [0.3, 0.7, 0.18]];
+      for (const [bx, by, br] of bumps) {
+        p.moveTo(x + (bx + br) * w, y + by * h);
+        p.ellipse(x + bx * w, y + by * h, br * w, br * h * 1.2, 0, 0, Math.PI * 2);
+      }
+      break;
+    }
+    default: p.rect(x, y, w, h);
+  }
+}
+
+function dash(ctx: CanvasRenderingContext2D, style: El['strokeStyle'], width: number) {
+  ctx.setLineDash(style === 'dashed' ? [width * 4, width * 3] : style === 'dotted' ? [width, width * 2] : []);
+}
+
+function withAlpha(color: string, a: number | undefined): string {
+  if (a === undefined || a >= 1 || !color.startsWith('#') || color.length !== 7) return color;
+  return color + Math.round(Math.max(0, a) * 255).toString(16).padStart(2, '0');
+}
+
+// --- líneas --------------------------------------------------------------
+
+/** Puntos de la ruta de un conector (recto, en codo o curvo). */
+export function routePoints(b: Board, e: El): number[] {
+  const [x1, y1, x2, y2] = linePoints(b, e);
+  if (e.route === 'elbow') {
+    const horizontal = Math.abs(x2 - x1) >= Math.abs(y2 - y1);
+    if (horizontal) { const mx = (x1 + x2) / 2; return [x1, y1, mx, y1, mx, y2, x2, y2]; }
+    const my = (y1 + y2) / 2;
+    return [x1, y1, x1, my, x2, my, x2, y2];
+  }
+  return [x1, y1, x2, y2];
+}
+
+function arrowHead(ctx: CanvasRenderingContext2D, x: number, y: number, fx: number, fy: number, size: number, cap: El['endCap']) {
+  if (!cap || cap === 'none') return;
+  const a = Math.atan2(y - fy, x - fx);
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  if (cap === 'dot') {
+    ctx.arc(x, y, size * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.moveTo(x - Math.cos(a - 0.45) * size, y - Math.sin(a - 0.45) * size);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x - Math.cos(a + 0.45) * size, y - Math.sin(a + 0.45) * size);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawLine(ctx: CanvasRenderingContext2D, b: Board, e: El) {
+  const p = routePoints(b, e);
+  const w = e.strokeWidth ?? 2;
+  ctx.strokeStyle = ctx.fillStyle = withAlpha(e.stroke ?? '#1a1a1a', e.strokeOpacity);
+  ctx.lineWidth = w;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  dash(ctx, e.strokeStyle, w);
+  ctx.beginPath();
+  ctx.moveTo(p[0], p[1]);
+  const n = p.length;
+  if (e.route === 'curve') {
+    const [x1, y1, x2, y2] = p;
+    const dx = (x2 - x1) * 0.5;
+    ctx.bezierCurveTo(x1 + dx, y1, x2 - dx, y2, x2, y2);
+  } else for (let i = 2; i < n; i += 2) ctx.lineTo(p[i], p[i + 1]);
+  ctx.stroke();
+  const head = 8 + w * 2.5;
+  if (e.route === 'curve') {
+    arrowHead(ctx, p[2], p[3], p[2] - (p[2] - p[0]) * 0.5, p[3], head, e.endCap);
+    arrowHead(ctx, p[0], p[1], p[0] + (p[2] - p[0]) * 0.5, p[1], head, e.startCap);
+  } else {
+    arrowHead(ctx, p[n - 2], p[n - 1], p[n - 4], p[n - 3], head, e.endCap);
+    arrowHead(ctx, p[0], p[1], p[2], p[3], head, e.startCap);
+  }
+  if (e.text) {
+    const mx = (p[0] + p[n - 2]) / 2, my = (p[1] + p[n - 1]) / 2;
+    const size = e.fontSize || 14;
+    ctx.font = fontOf(e, size);
+    const tw = ctx.measureText(e.text).width;
+    ctx.fillStyle = app.bg;
+    ctx.fillRect(mx - tw / 2 - 4, my - size * 0.7, tw + 8, size * 1.4);
+    ctx.fillStyle = e.color ?? '#1a1a1a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(e.text, mx, my);
+  }
+  ctx.setLineDash([]);
+}
+
+// --- trazos a mano -------------------------------------------------------
+
+export function strokeWorldPoints(e: El): number[] {
+  const p = e.pts ?? [];
+  const sx = e.w0 ? e.w / e.w0 : 1, sy = e.h0 ? e.h / e.h0 : 1;
+  const out = new Array(p.length);
+  for (let i = 0; i < p.length; i += 2) {
+    out[i] = e.x + p[i] * sx;
+    out[i + 1] = e.y + p[i + 1] * sy;
+  }
+  return out;
+}
+
+export function smoothPath(ctx: CanvasRenderingContext2D, p: number[]) {
+  ctx.beginPath();
+  if (p.length < 4) {
+    ctx.arc(p[0], p[1], 0.01, 0, Math.PI * 2);
+    return;
+  }
+  ctx.moveTo(p[0], p[1]);
+  for (let i = 2; i < p.length - 2; i += 2) {
+    ctx.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[i + 2]) / 2, (p[i + 1] + p[i + 3]) / 2);
+  }
+  ctx.lineTo(p[p.length - 2], p[p.length - 1]);
+}
+
+function drawStroke(ctx: CanvasRenderingContext2D, e: El) {
+  ctx.save();
+  if (e.highlighter) {
+    ctx.globalAlpha = 0.4;
+    ctx.globalCompositeOperation = 'multiply';
+  }
+  ctx.strokeStyle = e.stroke ?? '#1a1a1a';
+  ctx.lineWidth = e.strokeWidth ?? 2;
+  ctx.lineCap = e.highlighter ? 'square' : 'round';
+  ctx.lineJoin = 'round';
+  smoothPath(ctx, strokeWorldPoints(e));
+  ctx.stroke();
+  ctx.restore();
+}
+
+// --- imágenes ------------------------------------------------------------
+
+const images = new Map<string, ImageBitmap | 'loading' | 'error'>();
+
+export function imageFor(b: Board, asset: string | undefined): ImageBitmap | null {
+  if (!asset) return null;
+  const c = images.get(asset);
+  if (c && c !== 'loading' && c !== 'error') return c;
+  if (!c) {
+    const bytes = b.assets.get(asset);
+    if (!bytes) return null;
+    images.set(asset, 'loading');
+    createImageBitmap(new Blob([bytes as BlobPart]))
+      .then((bmp) => { images.set(asset, bmp); app.redraw(); })
+      .catch(() => images.set(asset, 'error'));
+  }
+  return null;
+}
+
+// --- elementos -----------------------------------------------------------
+
+const ICON_COMMENT = new Path2D('M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z');
+
+export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom: number) {
+  switch (e.type) {
+    case 'sticky': {
+      ctx.save();
+      if (zoom > 0.15) {
+        ctx.shadowColor = 'rgba(0,0,0,0.16)';
+        ctx.shadowBlur = 6 * zoom;
+        ctx.shadowOffsetY = 2 * zoom;
+      }
+      ctx.fillStyle = e.fill ?? '#fff9b1';
+      ctx.fillRect(e.x, e.y, e.w, e.h);
+      ctx.restore();
+      if (zoom * textSize(e) > 2.5) drawText(ctx, e, e, 12, 'middle');
+      else if (e.text) { ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(e.x + e.w * 0.2, e.y + e.h * 0.4, e.w * 0.6, e.h * 0.2); }
+      break;
+    }
+    case 'text': {
+      if (e.fill && e.fill !== 'transparent') { ctx.fillStyle = withAlpha(e.fill, e.fillOpacity); ctx.fillRect(e.x, e.y, e.w, e.h); }
+      if (e.stroke && e.stroke !== 'transparent' && (e.strokeWidth ?? 0) > 0) {
+        ctx.strokeStyle = withAlpha(e.stroke, e.strokeOpacity);
+        ctx.lineWidth = e.strokeWidth!;
+        dash(ctx, e.strokeStyle, e.strokeWidth!);
+        ctx.strokeRect(e.x, e.y, e.w, e.h);
+        ctx.setLineDash([]);
+      }
+      drawText(ctx, e, e, TEXT_PAD, 'top');
+      break;
+    }
+    case 'shape': {
+      ctx.beginPath();
+      shapePath(ctx, e.shape ?? 'rect', e.x, e.y, e.w, e.h);
+      if (e.fill && e.fill !== 'transparent') { ctx.fillStyle = withAlpha(e.fill, e.fillOpacity); ctx.fill(); }
+      const sw = e.strokeWidth ?? 2;
+      if (sw > 0 && e.stroke !== 'transparent') {
+        ctx.strokeStyle = withAlpha(e.stroke ?? '#1a1a1a', e.strokeOpacity);
+        ctx.lineWidth = sw;
+        ctx.lineJoin = 'round';
+        dash(ctx, e.strokeStyle, sw);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const inset = e.shape === 'diamond' || e.shape === 'ellipse' || e.shape === 'triangle' ? 0.15 : 0;
+      drawText(ctx, e, { x: e.x + e.w * inset, y: e.y + e.h * (e.shape === 'triangle' ? 0.35 : inset), w: e.w * (1 - inset * 2), h: e.h * (1 - inset * 2 - (e.shape === 'triangle' ? 0.2 : 0)) }, 10, 'middle');
+      break;
+    }
+    case 'line': drawLine(ctx, b, e); break;
+    case 'stroke': drawStroke(ctx, e); break;
+    case 'frame': {
+      ctx.fillStyle = e.fill ?? '#ffffff';
+      ctx.fillRect(e.x, e.y, e.w, e.h);
+      ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+      ctx.lineWidth = 1 / zoom;
+      ctx.strokeRect(e.x, e.y, e.w, e.h);
+      const size = 13 / zoom;
+      ctx.font = `500 ${size}px ${FONT_FALLBACK}`;
+      ctx.fillStyle = '#5a5a5a';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(e.text || 'Marco', e.x, e.y - 5 / zoom);
+      break;
+    }
+    case 'image': {
+      const img = imageFor(b, e.asset);
+      if (img) ctx.drawImage(img, e.x, e.y, e.w, e.h);
+      else { ctx.fillStyle = 'rgba(0,0,0,0.06)'; ctx.fillRect(e.x, e.y, e.w, e.h); }
+      break;
+    }
+    case 'emoji': {
+      ctx.font = `${e.h * 0.85}px "Noto Color Emoji", "Segoe UI Emoji", "Apple Color Emoji", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(e.text ?? '🙂', e.x + e.w / 2, e.y + e.h / 2 + e.h * 0.05);
+      break;
+    }
+    case 'comment': {
+      if (!app.settings.comments) break;
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.scale(1.3 / zoom, 1.3 / zoom);
+      ctx.translate(0, -24);
+      ctx.fillStyle = e.resolved ? '#9e9e9e' : '#ffd02f';
+      ctx.strokeStyle = '#1a1a1a';
+      ctx.lineWidth = 1.5;
+      ctx.fill(ICON_COMMENT);
+      ctx.stroke(ICON_COMMENT);
+      let n = 0;
+      try { n = (JSON.parse(e.thread ?? '[]') as unknown[]).length; } catch { /* hilo vacío */ }
+      ctx.fillStyle = '#1a1a1a';
+      ctx.font = `700 10px ${FONT_FALLBACK}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(n || ''), 12, 11);
+      ctx.restore();
+      break;
+    }
+  }
+}
+
+/** Dibuja todos los elementos visibles en `view` (null = todos). */
+export function drawBoard(ctx: CanvasRenderingContext2D, b: Board, view: Rect | null, zoom: number, els: El[] = b.all()) {
+  for (const e of els) {
+    if (view && !intersects(view, inflate(bounds(b, e), e.type === 'comment' ? 40 / zoom : (e.strokeWidth ?? 2) + 20))) continue;
+    drawElement(ctx, b, e, zoom);
+  }
+}
+
+function inflate(r: Rect, d: number): Rect {
+  return { x: r.x - d, y: r.y - d, w: r.w + d * 2, h: r.h + d * 2 };
+}

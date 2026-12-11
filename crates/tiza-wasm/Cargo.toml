@@ -1,0 +1,13 @@
+[package]
+name = "tiza-wasm"
+description = "Reconocimiento de trazos de Tiza compilado a WebAssembly, sin dependencias"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+tiza-core = { path = "../tiza-core", default-features = false }
