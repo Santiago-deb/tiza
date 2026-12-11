@@ -11,6 +11,9 @@ Registro vivo para retomar. Plan completo: fases 0 a 6.
 - Fase 2: lápiz, resaltador, dibujo inteligente (Rust→WASM), borradores, marcos y presentación, comentarios, emojis, reacciones, láser, temporizador, pegar/soltar imágenes y PDF, plantillas y formatos, exportar PDF/PNG/MD/CSV/.tiza, menús completos, minimapa, tema oscuro, paleta de comandos, búsqueda.
 - Pruebas: 15 en Rust; escenarios de navegador `basico.mjs` y `menus.mjs` (clics reales + capturas).
 
+- Mediciones: 5000 notas a la vista 42 fps / al 100 % 60 fps (Chromium sin GPU), tras agregar nivel de detalle (antes 3 fps). App real: `.deb` 2,7 MB, binario 5,6 MB, ~150 MB de RAM (WebKitGTK). Imágenes > 2400 px se achican al pegar (4000×3000: 316 KB → 36 KB).
+- Pruebas de navegador: `basico.mjs`, `menus.mjs`, `mas.mjs` (plantillas, recarga, PDF, rendimiento), `pegar.mjs` (imagen, lista → notas).
+
 **Notas**
 - `web/tests/drive.mjs` usa un puerto de depuración elegido por Chromium (`--remote-debugging-port=0`): con un puerto fijo se colgó una vez del navegador de otra sesión.
 - Compilar con `CARGO_BUILD_JOBS=2` y `systemd-run --user --scope -p MemoryMax=4G` para no colgar la PC.

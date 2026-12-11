@@ -41,7 +41,7 @@ export function wrap(text: string, font: string, maxW: number): string[] {
     }
     out.push(line.trimEnd());
   }
-  if (wrapCache.size > 4000) wrapCache.clear();
+  if (wrapCache.size > 30000) wrapCache.clear();
   wrapCache.set(key, out);
   return out;
 }
@@ -66,7 +66,7 @@ export function autoSize(e: El, maxW: number, maxH: number): number {
     if (lines.length * size * lh <= maxH && lines.every((l) => textWidth(l, fontOf(e, size)) <= maxW + 1)) break;
     size -= size > 20 ? 2 : 1;
   }
-  if (autoCache.size > 2000) autoCache.clear();
+  if (autoCache.size > 30000) autoCache.clear();
   autoCache.set(key, size);
   return size;
 }
@@ -89,9 +89,16 @@ export function textHeight(e: El): number {
   return Math.ceil(lines.length * size * (e.lineHeight ?? 1.4) + TEXT_PAD * 2);
 }
 
+let currentZoom = 1;
+
 function drawText(ctx: CanvasRenderingContext2D, e: El, box: Rect, pad: number, defaultV: 'top' | 'middle') {
   const text = e.text;
   if (!text || app.editing === e.id) return;
+  if ((e.fontSize || 14) * currentZoom < 2) {
+    ctx.fillStyle = 'rgba(0,0,0,0.14)';
+    ctx.fillRect(box.x + pad, box.y + box.h / 2 - box.h * 0.06, Math.max(4, box.w - pad * 2), box.h * 0.12);
+    return;
+  }
   const size = textSize(e);
   const font = fontOf(e, size);
   const lh = size * (e.lineHeight ?? (e.type === 'text' ? 1.4 : 1.3));
@@ -340,10 +347,18 @@ export function imageFor(b: Board, asset: string | undefined): ImageBitmap | nul
 const ICON_COMMENT = new Path2D('M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z');
 
 export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom: number) {
+  currentZoom = zoom;
   switch (e.type) {
     case 'sticky': {
+      // de lejos: solo el color y una marca si tiene texto (no se mide nada)
+      if (e.w * zoom < 48) {
+        ctx.fillStyle = e.fill ?? '#fff9b1';
+        ctx.fillRect(e.x, e.y, e.w, e.h);
+        if (e.text) { ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fillRect(e.x + e.w * 0.2, e.y + e.h * 0.42, e.w * 0.6, e.h * 0.16); }
+        break;
+      }
       ctx.save();
-      if (zoom > 0.15) {
+      if (zoom > 0.3) {
         ctx.shadowColor = 'rgba(0,0,0,0.16)';
         ctx.shadowBlur = 6 * zoom;
         ctx.shadowOffsetY = 2 * zoom;

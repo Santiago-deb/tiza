@@ -157,7 +157,24 @@ async function imageSize(bytes: Uint8Array): Promise<[number, number]> {
   return s;
 }
 
-export async function addImage(bytes: Uint8Array, at: [number, number], maxW = 600): Promise<string> {
+const MAX_SIDE = 2400;
+
+/** Imágenes enormes se achican al pegarlas (conservan la transparencia): el tablero sigue liviano. */
+async function shrink(bytes: Uint8Array): Promise<Uint8Array> {
+  const bmp = await createImageBitmap(new Blob([bytes as BlobPart]));
+  const k = MAX_SIDE / Math.max(bmp.width, bmp.height);
+  if (k >= 1 && bytes.length < 3_000_000) { bmp.close(); return bytes; }
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * Math.min(1, k));
+  c.height = Math.round(bmp.height * Math.min(1, k));
+  c.getContext('2d')!.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  const out = new Uint8Array(await (await toBlob(c, 'image/webp', 0.9)).arrayBuffer());
+  return out.length < bytes.length ? out : bytes;
+}
+
+export async function addImage(original: Uint8Array, at: [number, number], maxW = 600): Promise<string> {
+  const bytes = await shrink(original);
   const [w, h] = await imageSize(bytes);
   const k = Math.min(1, maxW / w, (innerHeight * 0.7) / app.cam.zoom / h);
   const asset = app.board.addAsset(bytes);
