@@ -3,7 +3,7 @@
 Pizarra infinita **liviana, sin conexión y libre** para tomar notas, hacer diagramas y pensar en grande.
 Escritorio (Linux y Windows) con núcleo en Rust; la misma interfaz va a funcionar en la web.
 
-![logo](web/public/logo.svg)
+<img src="web/public/logo.svg" alt="Logo de Tiza" width="96">
 
 ## Qué hace hoy (v0.1)
 
@@ -35,6 +35,7 @@ npm run web          # solo la interfaz en el navegador (guarda en IndexedDB)
 cargo test --workspace
 ```
 
+En Linux, `scripts/instalar-linux.sh` instala la app compilada en tu usuario (logo y acceso en el lanzador, sin sudo).
 Los instaladores de Windows se generan en GitHub Actions.
 
 ## Licencia
