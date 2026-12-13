@@ -26,7 +26,11 @@ body.dark {
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; font-family: var(--font); color: var(--text); font-size: 14px; -webkit-font-smoothing: antialiased; user-select: none; }
-button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; -webkit-appearance: none; appearance: none; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; }
+button:active { background-color: transparent; color: inherit; }
+svg { -webkit-user-select: none; user-select: none; pointer-events: none; }
+::selection { background: transparent; }
+.dialog-body ::selection, input::selection, .text-edit ::selection, .comment ::selection { background: #b9c8ff; }
 button:disabled { opacity: .35; cursor: default; }
 button:focus { outline: none; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -41,6 +45,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
 /* --- botones de íconos --- */
 .icon-btn { width: 40px; height: 40px; display: inline-grid; place-items: center; border-radius: 8px; flex: none; position: relative; }
 .icon-btn:hover:not(:disabled) { background: var(--hover); }
+.icon-btn:active:not(:disabled) { background: var(--active); }
 .icon-btn.active, .icon-btn.open { background: var(--active); }
 .icon-btn.with-swatch::after { content: ""; position: absolute; left: 11px; right: 11px; bottom: 7px; height: 3px; border-radius: 2px; background: var(--swatch); }
 
@@ -77,9 +82,6 @@ body.dark .brand { color: #9fe0bf; }
 .toolbar-left .panel { position: static; }
 .tools { display: flex; flex-direction: column; padding: 4px; gap: 4px; }
 .tools .icon-btn { width: 40px; height: 40px; }
-.ai-btn { width: 48px; height: 48px; border-radius: 12px; background: #ffd02f; display: grid; place-items: center; box-shadow: 0 0 0 4px var(--panel), var(--shadow); color: #1a1a1a; }
-.ai-btn:hover, .ai-btn.open { filter: brightness(1.05); }
-.ai-btn svg { fill: #1a1a1a; }
 
 /* --- popovers y menús --- */
 .popover { position: fixed; z-index: 100; background: var(--panel); border-radius: 12px; box-shadow: 0 2px 4px rgba(0,0,0,.06), 0 10px 30px rgba(0,0,0,.14); padding: 8px; animation: pop .08s ease-out; max-height: calc(100vh - 16px); overflow: auto; }

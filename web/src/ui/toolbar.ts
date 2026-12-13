@@ -5,14 +5,12 @@ import { type ShapeKind } from '../model';
 import { FORMATS, TEMPLATES } from '../templates';
 import { h, icon, iconButton } from './dom';
 import { closePopovers, popover, togglePopover } from './menu';
-import { openAIPanel, openEmojiPanel, openToolsPanel, openTemplatesPanel } from './panels';
+import { openEmojiPanel, openToolsPanel, openTemplatesPanel } from './panels';
 
 const bar = h('div.toolbar-left');
 const main = h('div.panel.tools');
 const undoBox = h('div.panel.tools.undo');
-const ai = h('button.ai-btn', { 'data-tip': 'Asistente IA (Claude, Codex…)', 'data-tip-pos': 'right' }, icon('sparkles', 22));
-ai.addEventListener('click', () => openAIPanel(ai));
-bar.append(ai, main, undoBox);
+bar.append(main, undoBox);
 
 const buttons = new Map<string, HTMLButtonElement>();
 

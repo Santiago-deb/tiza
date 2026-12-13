@@ -6,7 +6,7 @@ import { newBoard, openBoard, saveNow, saveState } from '../session';
 import { storage, type BoardSummary } from '../storage';
 import { h, icon, iconButton, toast } from './dom';
 import { closePopovers, menu, popover, togglePopover, type MenuItem } from './menu';
-import { dialog, openCommentsList, openHistory, openPalette, openProfile, openSearch, openShare, openShortcuts, openTimer, react } from './panels';
+import { dialog, openAIPanel, openCommentsList, openHistory, openPalette, openProfile, openSearch, openShare, openShortcuts, openTimer, react } from './panels';
 import { commands } from '../keys';
 import { startPresentation } from './present';
 
@@ -216,7 +216,7 @@ avatar.addEventListener('click', () => togglePopover(avatar, () => h('div.profil
   h('div.profile-head', {}, h('span.avatar.big', { style: `background:${app.settings.color}` }, (app.settings.name || '?').slice(0, 1).toUpperCase()), h('div', {}, h('b', {}, app.settings.name), h('small', {}, 'Editor'))),
   menu([
     { label: 'Perfil', icon: 'users', action: openProfile },
-    { label: 'Conectar herramientas de IA', icon: 'bot', action: () => document.querySelector<HTMLButtonElement>('.ai-btn')?.click() },
+    { label: 'Conectar herramientas de IA', icon: 'bot', action: () => openAIPanel(avatar) },
     { label: 'Mostrar cursores', icon: 'select', toggle: () => app.settings.cursors, action: () => app.setSetting('cursors', !app.settings.cursors) },
   ]),
   h('div.hint-card', {}, h('span', {}, 'Compartí el tablero para colaborar (llega con las salas).')),
