@@ -41,7 +41,7 @@ function sync() {
 }
 app.on('tool', sync);
 
-toolBtn('select', 'select', 'Seleccionar', 'V', () => { app.setTool('select'); closePopovers(); }, ['select', 'hand']);
+toolBtn('select', 'select', 'Seleccionar (otra vez: mano para desplazar)', 'V', () => { app.toggleSelect(); closePopovers(); }, ['select']);
 
 toolBtn('formats', 'formats', 'Formatos', undefined, (b) => togglePopover(b, () => formatsMenu(), 'right'), []);
 

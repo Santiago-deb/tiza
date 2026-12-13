@@ -49,7 +49,7 @@ function toggleGrid() {
 
 /** Herramientas de la barra en orden para las teclas 1–9. */
 const NUMBERED: (() => void)[] = [
-  () => app.setTool('select'),
+  () => app.toggleSelect(),
   () => app.setTool('sticky'),
   () => app.setTool('text'),
   () => { app.shapeKind = 'rect'; app.setTool('shape'); },
@@ -140,7 +140,7 @@ document.addEventListener('keydown', (ev) => {
   if (!app.settings.singleKey) return;
   if (/^[1-9]$/.test(k)) { NUMBERED[Number(k) - 1]?.(); return; }
   switch (lower) {
-    case 'v': app.setTool('select'); break;
+    case 'v': app.toggleSelect(); break;
     case 'h': app.setTool('hand'); break;
     case 't': app.setTool('text'); break;
     case 'n': app.setTool('sticky'); break;

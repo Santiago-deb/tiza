@@ -106,6 +106,11 @@ export class App {
     });
   }
 
+  /** V / 1 / botón Seleccionar: si ya está en seleccionar, pasa a la mano de desplazamiento (y vuelve). */
+  toggleSelect() {
+    this.setTool(this.tool === 'select' ? 'hand' : 'select');
+  }
+
   setTool(t: Tool) {
     this.tool = t;
     if (t !== 'select' && t !== 'hand') this.select([]);
