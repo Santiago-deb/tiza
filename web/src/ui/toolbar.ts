@@ -237,6 +237,17 @@ function frameMenu(): HTMLElement {
   return wrap;
 }
 
+/** Atajo de una herramienta que vive en un menú (P, Shift+P, E, R, O, L, N, F y números):
+ *  si no está elegida, la elige y abre el menú; si ya lo está, pliega / despliega el menú. */
+export function pickMenuTool(group: 'pen' | 'shapes' | 'sticky' | 'frame', id: string, choose: () => void) {
+  const b = buttons.get(group);
+  if (!b) return;
+  const current = app.tool + (app.tool === 'shape' ? ':' + app.shapeKind : app.tool === 'line' ? ':' + app.lineKind : '');
+  const build = () => group === 'pen' ? penMenu() : group === 'shapes' ? shapesMenu(false) : group === 'sticky' ? stickyMenu() : frameMenu();
+  if (current !== id) { choose(); popover(b, build(), 'right'); }
+  else togglePopover(b, build, 'right');
+}
+
 export function mountToolbar(root: HTMLElement) {
   root.append(bar);
   sync();

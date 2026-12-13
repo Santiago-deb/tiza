@@ -1,3 +1,4 @@
+import { pickMenuTool } from './ui/toolbar';
 // Atajos de teclado (los de las capturas) y lista de comandos para Ctrl+K.
 import { app, type Tool } from './app';
 import * as A from './actions';
@@ -47,17 +48,29 @@ function toggleGrid() {
   app.setSetting('grid', app.settings.grid === 'none' ? 'lines' : 'none');
 }
 
+/** Herramientas con menú: la tecla elige la herramienta y abre su menú; repetida, lo pliega / despliega. */
+const K = {
+  pen: () => pickMenuTool('pen', 'pen', () => app.setTool('pen')),
+  highlighter: () => pickMenuTool('pen', 'highlighter', () => app.setTool('highlighter')),
+  eraser: () => pickMenuTool('pen', 'eraser', () => app.setTool('eraser')),
+  rect: () => pickMenuTool('shapes', 'shape:rect', () => { app.shapeKind = 'rect'; app.setTool('shape'); }),
+  ellipse: () => pickMenuTool('shapes', 'shape:ellipse', () => { app.shapeKind = 'ellipse'; app.setTool('shape'); }),
+  arrow: () => pickMenuTool('shapes', 'line:arrow', () => { app.lineKind = 'arrow'; app.setTool('line'); }),
+  sticky: () => pickMenuTool('sticky', 'sticky', () => app.setTool('sticky')),
+  frame: () => pickMenuTool('frame', 'frame', () => { app.setTool('frame'); app.framePreset = null; }),
+};
+
 /** Herramientas de la barra en orden para las teclas 1–9. */
 const NUMBERED: (() => void)[] = [
   () => app.toggleSelect(),
-  () => app.setTool('sticky'),
+  () => K.sticky(),
   () => app.setTool('text'),
-  () => { app.shapeKind = 'rect'; app.setTool('shape'); },
-  () => { app.lineKind = 'arrow'; app.setTool('line'); },
-  () => app.setTool('pen'),
-  () => app.setTool('frame'),
+  () => K.rect(),
+  () => K.arrow(),
+  () => K.pen(),
+  () => K.frame(),
   () => app.setTool('comment'),
-  () => app.setTool('eraser'),
+  () => K.eraser(),
 ];
 
 function typing(ev: KeyboardEvent) {
@@ -143,15 +156,15 @@ document.addEventListener('keydown', (ev) => {
     case 'v': app.toggleSelect(); break;
     case 'h': app.setTool('hand'); break;
     case 't': app.setTool('text'); break;
-    case 'n': app.setTool('sticky'); break;
+    case 'n': K.sticky(); break;
     case 's': document.querySelector<HTMLButtonElement>('.toolbar-left [data-tip="Formas y líneas"]')?.click(); break;
-    case 'r': app.shapeKind = 'rect'; app.setTool('shape'); break;
-    case 'o': app.shapeKind = 'ellipse'; app.setTool('shape'); break;
-    case 'l': app.lineKind = 'arrow'; app.setTool('line'); break;
-    case 'p': if (ev.shiftKey) app.setTool('highlighter'); else document.querySelector<HTMLButtonElement>('.tools [data-tools^="pen"]')?.click(); break;
-    case 'e': app.setTool('eraser'); break;
+    case 'r': K.rect(); break;
+    case 'o': K.ellipse(); break;
+    case 'l': K.arrow(); break;
+    case 'p': if (ev.shiftKey) K.highlighter(); else K.pen(); break;
+    case 'e': K.eraser(); break;
     case 'c': if (ev.shiftKey) app.setSetting('comments', !app.settings.comments); else app.setTool('comment'); break;
-    case 'f': app.setTool('frame'); break;
+    case 'f': K.frame(); break;
     case 'm': app.setSetting('minimap', !app.settings.minimap); break;
     case 'g': toggleGrid(); break;
     case '/': openPalette(commands()); ev.preventDefault(); break;

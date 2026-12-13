@@ -45,7 +45,7 @@ function cursorFor(): string {
     case 'hand': return 'grab';
     case 'select': return 'default';
     case 'text': return 'text';
-    case 'eraser': case 'precision': return 'cell';
+    case 'eraser': case 'precision': return 'none'; // solo el círculo de la goma
     default: return 'crosshair';
   }
 }
