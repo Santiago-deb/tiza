@@ -54,8 +54,9 @@ toolBtn('text', 'text', 'Texto', 'T', () => { app.setTool('text'); closePopovers
 toolBtn('shapes', 'shapes', 'Formas y líneas', 'S', (b) => { popover(b, shapesMenu(false), 'right'); }, ['shape', 'line']);
 
 toolBtn('pen', 'pen', 'Dibujo a mano alzada', 'P', (b) => {
-  if (!['pen', 'highlighter', 'smart', 'eraser', 'precision', 'lasso'].includes(app.tool)) app.setTool('pen');
-  popover(b, penMenu(), 'right');
+  // P o clic: elige el lápiz y abre su menú; con el lápiz ya elegido, pliega / despliega el menú
+  if (!['pen', 'highlighter', 'smart', 'eraser', 'precision', 'lasso'].includes(app.tool)) { app.setTool('pen'); popover(b, penMenu(), 'right'); }
+  else togglePopover(b, () => penMenu(), 'right');
 }, ['pen', 'highlighter', 'smart', 'eraser', 'precision', 'lasso']);
 
 toolBtn('frame', 'frame', 'Marco', 'F', (b) => { app.setTool('frame'); app.framePreset = null; popover(b, frameMenu(), 'right'); }, ['frame']);

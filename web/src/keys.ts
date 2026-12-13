@@ -148,7 +148,7 @@ document.addEventListener('keydown', (ev) => {
     case 'r': app.shapeKind = 'rect'; app.setTool('shape'); break;
     case 'o': app.shapeKind = 'ellipse'; app.setTool('shape'); break;
     case 'l': app.lineKind = 'arrow'; app.setTool('line'); break;
-    case 'p': app.setTool(ev.shiftKey ? 'highlighter' : 'pen'); break;
+    case 'p': if (ev.shiftKey) app.setTool('highlighter'); else document.querySelector<HTMLButtonElement>('.tools [data-tools^="pen"]')?.click(); break;
     case 'e': app.setTool('eraser'); break;
     case 'c': if (ev.shiftKey) app.setSetting('comments', !app.settings.comments); else app.setTool('comment'); break;
     case 'f': app.setTool('frame'); break;
