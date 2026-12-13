@@ -14,8 +14,18 @@ bar.append(main, undoBox);
 
 const buttons = new Map<string, HTMLButtonElement>();
 
+// Ícono relleno cuando la herramienta está activa: 'all' rellena todo, 'first' solo la silueta (los detalles quedan claros).
+const FILL: Record<string, 'all' | 'first'> = {
+  select: 'all', formats: 'first', templates: 'all', sticky: 'first', text: 'all', shapes: 'all', pen: 'all',
+  frame: 'all', stickers: 'first', comment: 'first', more: 'all',
+};
+
 function toolBtn(key: string, ic: string, tip: string, shortcut: string | undefined, onclick: (b: HTMLButtonElement) => void, tools: Tool[]) {
   const b = iconButton(ic, tip, () => onclick(b), shortcut, 'right');
+  b.dataset.fill = FILL[key] ?? 'all';
+  // la silueta de la carita es el último trazo: pasarla adelante para rellenarla debajo de ojos y boca
+  const svg = b.querySelector('svg');
+  if (key === 'stickers' && svg?.lastElementChild) svg.prepend(svg.lastElementChild);
   b.dataset.tools = tools.join(',');
   buttons.set(key, b);
   main.append(b);

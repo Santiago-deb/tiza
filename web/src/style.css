@@ -47,6 +47,10 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
 .icon-btn:hover:not(:disabled) { background: var(--hover); }
 .icon-btn:active:not(:disabled) { background: var(--active); }
 .icon-btn.active, .icon-btn.open { background: var(--active); }
+/* herramienta activa: ícono invertido (relleno), como en las capturas */
+.tools .icon-btn.active[data-fill="all"] svg * { fill: currentColor; }
+.tools .icon-btn.active[data-fill="first"] svg > :first-child { fill: currentColor; }
+.tools .icon-btn.active[data-fill="first"] svg > :not(:first-child) { stroke: #fff; stroke-width: 2.4; }
 .icon-btn.with-swatch::after { content: ""; position: absolute; left: 11px; right: 11px; bottom: 7px; height: 3px; border-radius: 2px; background: var(--swatch); }
 
 /* --- tooltip --- */

@@ -65,7 +65,11 @@ function drawMini() {
   mini.width = W * dpr; mini.height = H * dpr;
   const content = unionRect(app.board.all().map((e) => bounds(app.board, e)));
   const view = app.viewport();
-  const r = unionRect(content ? [content, view] : [view])!;
+  // zona fija del mundo (contenido + margen, mínimo 4000×2700): el recuadro de la vista crece y se achica con el zoom
+  const cx = content ? content.x + content.w / 2 : 0, cy = content ? content.y + content.h / 2 : 0;
+  const base = { x: cx - 2000, y: cy - 1350, w: 4000, h: 2700 };
+  const pad = content ? Math.max(content.w, content.h) * 0.15 : 0;
+  const r = unionRect(content ? [base, { x: content.x - pad, y: content.y - pad, w: content.w + pad * 2, h: content.h + pad * 2 }] : [base])!;
   const s = Math.min(W / r.w, H / r.h) * 0.9;
   const ox = (W - r.w * s) / 2 - r.x * s, oy = (H - r.h * s) / 2 - r.y * s;
   mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -74,13 +78,21 @@ function drawMini() {
   mctx.setTransform(dpr * s, 0, 0, dpr * s, ox * dpr, oy * dpr);
   drawBoard(mctx, app.board, null, s);
   mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  mctx.save();
+  mctx.beginPath();
+  mctx.rect(1, 1, W - 2, H - 2);
+  mctx.clip();
   mctx.strokeStyle = '#3b5bfd';
   mctx.lineWidth = 1.5;
+  mctx.fillStyle = 'rgba(59,91,253,0.06)';
+  mctx.fillRect(view.x * s + ox, view.y * s + oy, view.w * s, view.h * s);
   mctx.strokeRect(view.x * s + ox, view.y * s + oy, view.w * s, view.h * s);
+  mctx.restore();
   mini.dataset.s = String(s); mini.dataset.ox = String(ox); mini.dataset.oy = String(oy);
 }
 app.on('render', () => { clearTimeout(miniTimer); miniTimer = window.setTimeout(drawMini, 60); });
 app.on('settings', drawMini);
+app.on('camera', () => { clearTimeout(miniTimer); miniTimer = window.setTimeout(drawMini, 30); });
 const jump = (ev: PointerEvent) => {
   const s = Number(mini.dataset.s), ox = Number(mini.dataset.ox), oy = Number(mini.dataset.oy);
   const r = mini.getBoundingClientRect();
