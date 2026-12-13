@@ -19,7 +19,7 @@ type Drag =
   | { kind: 'create'; x0: number; y0: number; x1: number; y1: number }
   | { kind: 'line'; x0: number; y0: number; x1: number; y1: number; from?: string; fromAt?: [number, number]; to?: string; toAt?: [number, number] }
   | { kind: 'endpoint'; id: string; end: 0 | 1 }
-  | { kind: 'stroke'; pts: number[] }
+  | { kind: 'stroke'; pts: number[]; straight?: number }
   | { kind: 'erase' }
   | { kind: 'lasso'; pts: number[] }
   | { kind: 'laser' };
@@ -701,6 +701,17 @@ canvas.addEventListener('pointermove', (ev) => {
       break;
     }
     case 'stroke': {
+      // Shift: línea recta desde donde se apretó (o desde el último punto si se aprieta a mitad del trazo).
+      // Soltar Shift sigue a mano alzada; volver a apretarlo encadena otra recta.
+      if (ev.shiftKey) {
+        // el punto de quiebre va repetido para que el suavizado deje la esquina en punta
+        if (drag.straight === undefined) { const n = drag.pts.length; drag.pts.push(drag.pts[n - 2], drag.pts[n - 1]); drag.straight = drag.pts.length; }
+        drag.pts.length = drag.straight;
+        drag.pts.push(wx, wy);
+        app.redraw();
+        break;
+      }
+      if (drag.straight !== undefined) { const n = drag.pts.length; drag.pts.push(drag.pts[n - 2], drag.pts[n - 1]); drag.straight = undefined; }
       const last = drag.pts.length - 2;
       if (Math.hypot(wx - drag.pts[last], wy - drag.pts[last + 1]) * app.cam.zoom >= 1.5) drag.pts.push(wx, wy);
       app.redraw();

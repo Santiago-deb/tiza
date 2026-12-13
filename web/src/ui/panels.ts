@@ -243,7 +243,7 @@ export function openCommentsList(anchor: HTMLElement) {
 const SHORTCUTS: [string, [string, string][]][] = [
   ['Herramientas', [
     ['V / H', 'Seleccionar / Mano'], ['T', 'Texto'], ['N', 'Nota adhesiva'], ['S', 'Formas'], ['R', 'Rectángulo'], ['O', 'Óvalo'],
-    ['L', 'Línea con flecha'], ['P', 'Lápiz'], ['Shift + P', 'Resaltador'], ['E', 'Borrador'], ['C', 'Comentario'], ['F', 'Marcos'],
+    ['L', 'Línea con flecha'], ['P', 'Lápiz'], ['Shift + P', 'Resaltador'], ['Shift al dibujar', 'Línea recta (lápiz y resaltador)'], ['E', 'Borrador'], ['C', 'Comentario'], ['F', 'Marcos'],
     ['M', 'Minimapa'], ['1 – 9', 'Herramientas de la barra en orden'], ['Ctrl + Z', 'Deshacer'], ['Ctrl + Shift + Z / Ctrl + Y', 'Rehacer'],
   ]],
   ['General', [
