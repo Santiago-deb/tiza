@@ -70,6 +70,11 @@ Claude Code / Codex ──stdio (MCP)──▶ tiza-mcp.mjs ◀──HTTP 127.0.
   Lo que el usuario escribe le llega por `wait_message` (y adjunto a cualquier otra respuesta); contesta con `say`.
   El puente detecta el modelo de esa sesión (registro `~/.claude/projects/*/<CLAUDE_CODE_SESSION_ID>.jsonl`) y su
   esfuerzo (`CLAUDE_EFFORT`), lo anota en `agentes/<pid>.json` cada 10 s, y el chat de Tiza pasa a usar los mismos.
+- Seleccionar texto (`ui/textselect.ts`): WebKitGTK puede borrar sola la selección del navegador mientras se arrastra (visto en
+  una pantalla virtual X11, hasta en una página vacía). El chat guarda su propio rango y lo pinta con CSS Highlight.
+- Editar un mensaje: cada mensaje recuerda la sesión y la última respuesta que había al enviarlo; al editarlo, Claude retoma ahí
+  con `--resume-session-at <uuid> --fork-session` (la charla original queda intacta). `--resume-session-at` no figura en
+  `claude --help`: si una versión futura lo saca, editar deja de andar. Lo que ya dibujó en el tablero no se deshace.
 - Dónde quedan las charlas: en Tiza, por tablero (`localStorage` `tiza.ai.chats.<tablero>`, últimas 40, botón de historial);
   la sesión completa de Claude, en `~/.claude/projects/-home-<usuario>--local-share-ar-tiza-app-asistente/` (se retoma con `--resume`).
 

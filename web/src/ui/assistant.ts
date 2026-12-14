@@ -8,6 +8,7 @@ import { agentColor, onAgents, pinPresence, sayListeners, sendToAgent, sessionMo
 import { isTauri } from '../storage';
 import { h, icon, toast } from './dom';
 import { renderMarkdown } from './markdown';
+import { textSelection, type TextSelection } from './textselect';
 import { closePopovers, menu, popover, type MenuItem } from './menu';
 
 const TOOL_LABEL: Record<string, string> = {
@@ -43,8 +44,16 @@ export function modelLabel(id: string) {
 const effortLabel = (e: string) => EFFORTS.find(([k]) => k === e)?.[1] ?? e;
 
 // --- charlas guardadas por tablero -----------------------------------------------------------
-interface Msg { who: 'user' | 'agent' | 'info'; text: string; name?: string }
-interface Chat { id: string; title: string; at: number; session?: string; messages: Msg[]; pinned?: boolean; renamed?: boolean }
+interface Msg {
+  who: 'user' | 'agent' | 'info'; text: string; name?: string;
+  quote?: string;        // fragmento de una respuesta sobre el que se pregunta
+  // dónde estaba la charla al enviarlo, para poder editarlo: sesión de Claude y última respuesta
+  sess?: string; prev?: string;
+  // versiones del mensaje (al editarlo) con lo que siguió en cada una; la que está a la vista es `bi`
+  branches?: Branch[]; bi?: number;
+}
+interface Branch { msgs: Msg[]; session?: string; last?: string }
+interface Chat { id: string; title: string; at: number; session?: string; last?: string; messages: Msg[]; pinned?: boolean; renamed?: boolean }
 const chatsKey = () => 'tiza.ai.chats.' + app.boardId;
 function loadChats(): Chat[] { try { return JSON.parse(localStorage.getItem(chatsKey()) ?? '[]'); } catch { return []; } }
 /** Guarda la lista: las fijadas siempre; de las demás, las 60 más recientes. */
@@ -67,10 +76,11 @@ function patchChat(id: string, patch: Partial<Chat>) {
   if (chat.id === id) Object.assign(chat, patch);
   localStorage.setItem(chatsKey(), JSON.stringify(all)); // sin reordenar: fijar o renombrar no la sube
 }
+const quoted = (t: string) => '> ' + t.replace(/\n/g, '\n> ');
 function chatMarkdown(c: Chat) {
   const lines = [`# ${c.title || 'Charla'}`, '', `_${new Date(c.at).toLocaleString()} · tablero «${app.board.title}»_`, ''];
   for (const m of c.messages) {
-    if (m.who === 'user') lines.push('**Vos:**', '', m.text, '');
+    if (m.who === 'user') lines.push('**Vos:**', '', ...(m.quote ? [quoted(m.quote), ''] : []), m.text, '');
     else if (m.who === 'agent') lines.push(`**${m.name ?? 'Claude'}:**`, '', m.text, '');
     else lines.push(`> ${m.text.replace(/\n/g, '\n> ')}`, '');
   }
@@ -91,7 +101,12 @@ let button: HTMLButtonElement | null = null;
 let running = false;
 let target = 'chat'; // 'chat' o el pid de una sesión vinculada
 let chat = newChat();
-let current: { el: HTMLElement; body: HTMLElement; raw: string } | null = null;
+let current: { el: HTMLElement; body: HTMLElement; raw: string; m: Msg } | null = null;
+let quote: string | null = null; // fragmento adjunto al próximo mensaje
+let quoteChip: HTMLElement;
+let selection: TextSelection;
+let selBar: HTMLElement;
+let turnLast: string | undefined; // última respuesta del turno en curso
 let status: HTMLElement | null = null;
 let waitingFor: string | null = null; // nombre de la sesión vinculada que tiene que contestar
 
@@ -110,14 +125,14 @@ export function toggleAssistant(open = !wrap.classList.contains('open')) {
     void glow.offsetWidth; // reinicia la animación
     glow.classList.add('play');
     setTimeout(() => input.focus(), 120);
-  } else closePopovers();
+  } else { selection.clear(); closePopovers(); }
 }
 
 function setCollapsed(v: boolean) {
   wrap.classList.toggle('collapsed', v);
 }
 
-function scrollEnd() { log.scrollTop = log.scrollHeight; }
+function scrollEnd() { if (!selection?.active()) log.scrollTop = log.scrollHeight; } // sin moverle el texto que está marcando
 
 function msgEl(m: Msg) {
   const name = m.name ?? 'Claude';
@@ -125,9 +140,27 @@ function msgEl(m: Msg) {
   const body = h('div.msg-body');
   if (m.who === 'agent') body.append(renderMarkdown(m.text));
   else body.textContent = m.text;
-  const el = h(`div.msg.${m.who}`, {},
+  const act = (ic: string, tip: string, fn: () => void) => {
+    const b = h('button.msg-act', { 'data-tip': tip, 'aria-label': tip }, icon(ic, 14));
+    b.addEventListener('click', fn);
+    return b;
+  };
+  const acts = h('div.msg-acts');
+  if (m.who === 'user' && (m.branches?.length ?? 0) > 1) {
+    const n = m.branches!.length, i = m.bi ?? 0;
+    const prev = act('chevron-left', 'Versión anterior', () => showBranch(m, i - 1));
+    const next = act('chevron-right', 'Versión siguiente', () => showBranch(m, i + 1));
+    (prev as HTMLButtonElement).disabled = i === 0;
+    (next as HTMLButtonElement).disabled = i === n - 1;
+    acts.append(prev, h('span.msg-branch', {}, `${i + 1}/${n}`), next);
+  }
+  if (m.who !== 'info') acts.append(act('copy', 'Copiar', () => { navigator.clipboard.writeText(m.text); toast('Mensaje copiado'); }));
+  if (m.who === 'user') acts.append(act('edit', 'Editar', () => editMessage(m, el)));
+  const el: HTMLElement = h(`div.msg.${m.who}`, {},
     m.who === 'agent' ? h('div.msg-name', {}, h('span.agent-avatar', { style: `background:${color}` }, name[0]), name) : '',
+    m.quote ? h('div.msg-quote', {}, m.quote) : '',
     body,
+    acts,
   );
   return { el, body };
 }
@@ -319,6 +352,8 @@ function remove(c: Chat, redraw: () => void) {
 }
 
 function openChat(c: Chat) {
+  if (c.id !== chat.id) setQuote(null);
+  selection?.clear();
   chat = c;
   current = null;
   log.replaceChildren();
@@ -329,6 +364,8 @@ function openChat(c: Chat) {
 
 function resetChat() {
   if (running) return;
+  selection?.clear();
+  setQuote(null);
   chat = newChat();
   current = null;
   status = null;
@@ -339,15 +376,39 @@ function resetChat() {
 
 // --- enviar -----------------------------------------------------------------------------------
 async function ask() {
-  const prompt = input.value.trim();
-  if (!prompt || running) return;
+  const text = input.value.trim();
+  if (!text || running) return;
   input.value = '';
   autoGrow();
-  addMessage({ who: 'user', text: prompt });
+  const q = quote;
+  setQuote(null);
+  selection.clear();
+  await submit({ who: 'user', text, quote: q ?? undefined });
+}
+
+/** Lo que recibe el agente: el fragmento citado (si hay) y la pregunta. */
+const promptOf = (m: Msg) => (m.quote ? `Te cito este fragmento de nuestra charla:\n${quoted(m.quote)}\n\nSobre eso: ${m.text}` : m.text);
+
+/**
+ * Envía un mensaje. Si es la edición de uno anterior, `edited` es el original: Claude retoma desde la respuesta
+ * que había antes de él, así que no ve lo que se reemplazó.
+ */
+async function submit(m: Msg, edited?: Msg) {
+  // chat guardado antes de que existiera la edición: no se sabe a qué punto volver, se le cuenta lo anterior
+  const before = chat.messages.filter((x) => x.who !== 'info');
+  const recap = !!edited && !edited.prev && before.length > 0;
+  const session = edited ? (edited.prev ? edited.sess : undefined) : chat.session;
+  const at = edited?.prev;
+  if (edited) { chat.session = session; chat.last = at; }
+  m.sess = session;
+  m.prev = session ? chat.last : undefined;
+  addMessage(m);
   current = null;
+  let prompt = promptOf(m);
 
   if (target !== 'chat') {
     const name = targetName();
+    if (edited) prompt = `(Corrijo mi mensaje «${edited.text.slice(0, 300)}»; tomá este en su lugar.)\n\n${prompt}`;
     try {
       await sendToAgent(target, prompt);
       waitingFor = name;
@@ -358,12 +419,14 @@ async function ask() {
     return;
   }
   if (!isTauri) { addMessage({ who: 'info', text: 'El chat con Claude funciona en la app de escritorio de Tiza.' }); return; }
+  if (recap) prompt = `Lo que hablamos hasta ahora:\n\n${before.map((x) => `${x.who === 'user' ? 'Usuario' : 'Vos'}: ${x.text}`).join('\n\n').slice(-12000)}\n\nMensaje nuevo:\n${prompt}`;
   gotText = false;
+  turnLast = undefined;
   setStatus('Pensando');
   setRunning(true);
   const { invoke } = await import('@tauri-apps/api/core');
   try {
-    await invoke('agent_ask', { prompt, session: chat.session ?? null, model: prefs.model, effort: prefs.effort, skills: prefs.skills });
+    await invoke('agent_ask', { prompt, session: session ?? null, at: at ?? null, model: prefs.model, effort: prefs.effort, skills: prefs.skills });
   } catch (e) {
     setStatus(null);
     setRunning(false);
@@ -371,8 +434,101 @@ async function ask() {
   }
 }
 
+// --- editar un mensaje y moverse entre sus versiones ---------------------------------------------
+function editMessage(m: Msg, el: HTMLElement) {
+  if (running) { toast('Esperá a que termine de responder'); return; }
+  selection.clear();
+  const area = h('textarea.msg-edit', { 'aria-label': 'Editar mensaje' }) as HTMLTextAreaElement;
+  area.value = m.text;
+  const cancel = h('button.btn', {}, 'Cancelar');
+  const ok = h('button.btn.primary', {}, 'Enviar');
+  const form = h('div.msg-editor', {}, area, h('div.msg-editor-row', {}, cancel, ok));
+  const grow = () => { area.style.height = 'auto'; area.style.height = Math.min(220, area.scrollHeight) + 'px'; };
+  const close = () => { form.remove(); el.classList.remove('editing'); };
+  const save = () => {
+    const text = area.value.trim();
+    if (!text || running) return;
+    if (text === m.text) { close(); return; }
+    const i = chat.messages.indexOf(m);
+    if (i < 0) return;
+    const branches = keepBranch(m, i);
+    branches.push({ msgs: [] });
+    const fresh: Msg = { who: 'user', text, quote: m.quote, branches, bi: branches.length - 1 };
+    const first = i === 0;
+    chat.messages = chat.messages.slice(0, i);
+    if (first && !chat.renamed) chat.title = '';
+    openChat(chat);
+    submit(fresh, m);
+  };
+  cancel.addEventListener('click', close);
+  ok.addEventListener('click', save);
+  area.addEventListener('input', grow);
+  area.addEventListener('keydown', (ev) => {
+    ev.stopPropagation();
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); save(); }
+    if (ev.key === 'Escape') { ev.preventDefault(); close(); }
+  });
+  el.classList.add('editing');
+  el.append(form);
+  grow();
+  area.focus();
+}
+
+/** Guarda en `branches` la versión a la vista del mensaje `i` (él y todo lo que sigue) y devuelve la lista. */
+function keepBranch(m: Msg, i: number): Branch[] {
+  const branches = m.branches ?? [{ msgs: [] }];
+  const { branches: _b, bi: _i, ...own } = m;
+  branches[m.bi ?? 0] = { msgs: [own, ...chat.messages.slice(i + 1)], session: chat.session, last: chat.last };
+  return branches;
+}
+
+function showBranch(m: Msg, to: number) {
+  if (running) { toast('Esperá a que termine de responder'); return; }
+  const i = chat.messages.indexOf(m);
+  const branches = keepBranch(m, i);
+  const b = branches[to];
+  if (!b?.msgs.length) return;
+  chat.messages = [...chat.messages.slice(0, i), { ...b.msgs[0], branches, bi: to }, ...b.msgs.slice(1)];
+  branches[to] = { msgs: [] }; // la que está a la vista vive en chat.messages: no se guarda dos veces
+  chat.session = b.session;
+  chat.last = b.last;
+  openChat(chat);
+  saveChat(chat);
+}
+
+// --- preguntar sobre un fragmento ------------------------------------------------------------------
+function setQuote(t: string | null) {
+  quote = t;
+  quoteChip.replaceChildren();
+  quoteChip.classList.toggle('show', !!t);
+  if (!t) return;
+  const x = h('button.msg-act', { 'data-tip': 'Quitar', 'aria-label': 'Quitar el fragmento' }, icon('x', 14));
+  x.addEventListener('click', () => { setQuote(null); input.focus(); });
+  quoteChip.append(icon('elbow', 14), h('span.quote-text', {}, t), x);
+}
+
+function showSelBar(range: Range, text: string) {
+  const ask = h('button', {}, icon('bubble', 14), 'Preguntar');
+  const copy = h('button', {}, icon('copy', 14), 'Copiar');
+  ask.addEventListener('click', () => { setQuote(text.slice(0, 4000)); selection.clear(); input.focus(); });
+  copy.addEventListener('click', () => { navigator.clipboard.writeText(text); toast('Texto copiado'); selection.clear(); });
+  selBar.replaceChildren(ask, copy);
+  selBar.classList.add('show');
+  const r = range.getBoundingClientRect(), box = log.getBoundingClientRect(), w = selBar.offsetWidth;
+  const top = Math.max(box.top, r.top) - selBar.offsetHeight - 6;
+  selBar.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + 'px';
+  selBar.style.top = Math.max(8, top) + 'px';
+}
+
 let paint = 0;
 let gotText = false;
+function draw() {
+  cancelAnimationFrame(paint);
+  paint = 0;
+  if (current) { current.body.replaceChildren(renderMarkdown(current.raw)); scrollEnd(); }
+}
+/** Cierra el mensaje en curso dibujando lo último que llegó (si no, se perdía el final de la respuesta). */
+function finish() { if (paint) draw(); current = null; }
 function onLine(line: string) {
   let m: Record<string, unknown>;
   try { m = JSON.parse(line); } catch { return; }
@@ -383,28 +539,30 @@ function onLine(line: string) {
     if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
       const name = (ev.content_block.name ?? '').replace(/^mcp__tiza__/, '');
       setStatus(TOOL_LABEL[name] ?? 'Trabajando');
-      if (current) current = null; // el texto que siga va en un mensaje nuevo
+      finish(); // el texto que siga va en un mensaje nuevo
     }
     if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) {
-      if (!current) { status?.remove(); const { el, body } = msgEl({ who: 'agent', text: '' }); log.append(el); if (status) log.append(status); current = { el, body, raw: '' }; wrap.classList.add('has-log'); }
+      if (!current) { status?.remove(); const m: Msg = { who: 'agent', text: '' }; const { el, body } = msgEl(m); log.append(el); if (status) log.append(status); current = { el, body, raw: '', m }; wrap.classList.add('has-log'); }
       gotText = true;
       current.raw += ev.delta.text;
-      if (!paint) paint = requestAnimationFrame(() => { paint = 0; if (current) { current.body.replaceChildren(renderMarkdown(current.raw)); scrollEnd(); } });
+      current.m.text = current.raw.trim();
+      if (!paint) paint = requestAnimationFrame(draw);
     }
   }
   if (type === 'assistant') {
     // texto completo de cada turno: se guarda en la charla
+    if (m.uuid) turnLast = m.uuid as string;
     const msg = m.message as { content: { type: string; text?: string }[] };
     const text = msg.content.filter((c) => c.type === 'text').map((c) => c.text).join('').trim();
     if (text) { chat.messages.push({ who: 'agent', text, name: 'Claude' }); chat.at = Date.now(); saveChat(chat); }
   }
   if (type === 'result') {
     setStatus(null);
-    if (m.session_id) { chat.session = m.session_id as string; saveChat(chat); }
+    if (m.session_id) { chat.session = m.session_id as string; if (turnLast && !m.is_error) chat.last = turnLast; saveChat(chat); }
     const r = (m.result as string) ?? '';
     if (m.is_error) addMessage({ who: 'info', text: r || 'El asistente no pudo terminar.' });
     else if (!gotText && r) addMessage({ who: 'agent', text: r, name: 'Claude' }, false);
-    current = null;
+    finish();
   }
 }
 
@@ -427,9 +585,13 @@ export function mountAssistant(root: HTMLElement) {
   const head = h('div.assistant-head', {}, who, h('div.grow'), histBtn, newBtn, foldBtn, closeBtn);
   modelPill = h('button.model-pill', { 'data-tip': 'Modelo y cuánto piensa' }) as HTMLButtonElement;
   const box = h('div.assistant-box', {}, input, modelPill, send);
-  card = h('div.assistant-card', {}, head, log, box);
+  quoteChip = h('div.quote-chip');
+  card = h('div.assistant-card', {}, head, log, quoteChip, box);
   wrap = h('div.assistant', {}, card);
-  root.append(glow, wrap);
+  selBar = h('div.sel-bar');
+  root.append(glow, wrap, selBar);
+  selection = textSelection(log, showSelBar, () => selBar.classList.remove('show'));
+  log.addEventListener('scroll', () => selBar.classList.remove('show'));
   refreshWho();
   refreshModel();
   modelPill.addEventListener('click', openModelMenu);
@@ -483,7 +645,7 @@ export function mountAssistant(root: HTMLElement) {
         setStatus(null);
         setRunning(false);
         if (e.payload.code && e.payload.code !== 0 && !current) addMessage({ who: 'info', text: 'Claude terminó con un error.\n' + e.payload.stderr.trim().slice(-600) });
-        current = null;
+        finish();
       });
     });
   }

@@ -1,6 +1,6 @@
 // Ayudas de DOM, íconos y tooltips.
 import {
-  createElement, AlignCenter, AlignLeft, AlignRight, ArrowBigRight, Baseline, Bold, ChevronDown, ChevronRight,
+  createElement, AlignCenter, AlignLeft, AlignRight, ArrowBigRight, Baseline, Bold, ChevronDown, ChevronLeft, ChevronRight,
   ChevronUp, Circle, CircleDashed, CircleHelp, Clock, Cloud, Copy, Diamond, Download, Ellipsis, EllipsisVertical,
   Eraser, Eye, File, FileText, FilePlus2, Frame, Grid3x3, Hand, Hexagon, Highlighter, History, House, Italic,
   Keyboard, Lasso, Layers, LayoutTemplate, Link, List, ListChevronsUpDown, Lock, LockOpen, Map as MapIcon,
@@ -15,7 +15,7 @@ import {
 
 const ICONS = {
   'align-center': AlignCenter, 'align-left': AlignLeft, 'align-right': AlignRight, 'arrow-big-right': ArrowBigRight,
-  baseline: Baseline, bold: Bold, 'chevron-down': ChevronDown, 'chevron-right': ChevronRight, 'chevron-up': ChevronUp,
+  baseline: Baseline, bold: Bold, 'chevron-down': ChevronDown, 'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, 'chevron-up': ChevronUp,
   circle: Circle, 'circle-dashed': CircleDashed, help: CircleHelp, clock: Clock, cloud: Cloud, copy: Copy,
   diamond: Diamond, download: Download, ellipsis: Ellipsis, more: EllipsisVertical, eraser: Eraser, eye: Eye,
   file: File, 'file-text': FileText, formats: FilePlus2, frame: Frame, grid: Grid3x3, hand: Hand, hexagon: Hexagon,

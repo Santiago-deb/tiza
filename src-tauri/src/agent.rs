@@ -123,12 +123,19 @@ fn valid_model(m: &str) -> bool {
     (2..=48).contains(&m.len()) && m.starts_with(|c: char| c.is_ascii_lowercase()) && m.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
 }
 
+/// Id de un mensaje de Claude Code (uuid): hexadecimal y guiones.
+fn valid_uuid(u: &str) -> bool {
+    u.len() == 36 && u.chars().all(|c| c.is_ascii_hexdigit() || c == '-') && !u.starts_with('-')
+}
+
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn agent_ask(
     app: AppHandle,
     asks: State<Asks>,
     prompt: String,
     session: Option<String>,
+    at: Option<String>,
     model: Option<String>,
     effort: Option<String>,
     skills: Option<bool>,
@@ -161,6 +168,10 @@ pub fn agent_ask(
     }
     if let Some(s) = session.filter(|s| !s.is_empty()) {
         cmd.args(["--resume", &s]);
+        // mensaje editado: retoma desde esa respuesta en una sesión nueva (la original queda intacta)
+        if let Some(u) = at.filter(|u| valid_uuid(u)) {
+            cmd.args(["--resume-session-at", &u, "--fork-session"]);
+        }
     }
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let stdout = child.stdout.take().unwrap();
@@ -189,6 +200,13 @@ pub fn agent_stop(asks: State<Asks>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ids_de_mensaje() {
+        assert!(super::valid_uuid("1c53c812-9de3-4bcc-a363-dbf868a158e6"));
+        assert!(!super::valid_uuid("--dangerously-skip-permissions-xxxxx"));
+        assert!(!super::valid_uuid(""));
+    }
+
     #[test]
     fn modelos_validos() {
         assert!(super::valid_model("claude-opus-5-5"));

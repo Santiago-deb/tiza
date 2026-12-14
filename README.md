@@ -37,6 +37,7 @@ El botón ✦ abre un cuadro de chat abajo al centro. No hay que configurar nada
 
 - Contesta con texto, dibujando, o señalando dónde está algo.
 - Elegís el modelo (Sonnet, Opus, Fable o Haiku) y cuánto piensa.
+- Marcás un fragmento de una respuesta y preguntás sobre eso, o editás un mensaje tuyo y la charla sigue desde ahí.
 - Cada tablero guarda sus charlas: se pueden buscar, fijar, renombrar, exportar y borrar.
 
 ### Tu sesión de la terminal

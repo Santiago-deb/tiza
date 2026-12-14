@@ -11,6 +11,9 @@ Registro vivo para retomar. Plan completo: fases 0 a 6.
 - README nuevo con capturas y un GIF de Claude Code real dibujando (`docs/capturas`, se regeneran con `web/tests/capturas*.mjs`).
 - Notas: una palabra que no entraba por menos de 1 px se cortaba ("Fábrica/s"); corregido. El globo del cursor ya no muestra
   los `**` y no se repite si el chat está abierto.
+- Chat: seleccionar texto (con botones «Preguntar» y «Copiar»), editar mensajes propios con versiones ‹ 1/2 › y copiar mensajes.
+  Ctrl+C con texto del chat marcado copiaba el tablero; corregido. También se podía perder el final de una respuesta.
+  Pruebas: `web/tests/chat.mjs` (con Claude real).
 - Detectado, sin corregir: los conectores en codo unidos a un rombo u óvalo pueden arrancar separados de la forma.
 
 ## 2026-12-13 — Fase 4: asistente y puente MCP
