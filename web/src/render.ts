@@ -8,6 +8,77 @@ export function fontOf(e: El, size: number): string {
   return `${e.italic ? 'italic ' : ''}${e.bold ? 700 : 400} ${size}px "${e.font ?? 'Noto Sans'}", ${FONT_FALLBACK}`;
 }
 
+// --- tinta según el fondo --------------------------------------------------
+// Sobre un fondo oscuro, los textos, líneas y trazos negros (o grises oscuros) se dibujan claros. Es solo al
+// dibujar: el archivo guarda el color original. Encima de una nota, forma o marco claros siguen negros.
+
+let paper = '#f2f2f2';          // fondo con el que se está dibujando
+let paperDark = false;
+let surfaces: El[] | null = null; // lo que puede tapar el fondo, de abajo hacia arriba (se arma si hace falta)
+let surfacesOf: Board | null = null;
+
+const rgb = (c: string): [number, number, number] | null => {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c);
+  if (!m) return null;
+  const s = m[1].length === 3 ? [...m[1]].map((x) => x + x).join('') : m[1];
+  const n = parseInt(s, 16);
+  return [n >> 16, (n >> 8) & 255, n & 255];
+};
+const isDark = (c: string) => { const v = rgb(c); return !!v && (v[0] * 299 + v[1] * 587 + v[2] * 114) / 1000 < 100; };
+
+/** Negro → casi blanco, gris oscuro → gris claro; los demás colores no cambian. */
+function flip(c: string): string {
+  const v = rgb(c);
+  if (!v || Math.max(...v) - Math.min(...v) > 24 || Math.max(...v) > 110) return c;
+  return '#' + v.map((x) => (255 - x).toString(16).padStart(2, '0')).join('');
+}
+
+/** Fondo para los próximos dibujos. */
+export function setPaper(b: Board, bg: string) { paper = bg; paperDark = isDark(bg); surfaces = null; surfacesOf = b; }
+
+const opaque = (e: El) => e.type === 'sticky' || e.type === 'frame' || e.type === 'image'
+  || ((e.type === 'shape' || e.type === 'text') && !!e.fill && e.fill !== 'transparent' && (e.fillOpacity ?? 1) > 0.5);
+
+/** ¿Ese punto, justo debajo de `e`, es oscuro? */
+function darkUnder(e: Pick<El, 'id' | 'z'>, x: number, y: number): boolean {
+  surfaces ??= (surfacesOf ?? app.board).all().filter(opaque);
+  for (let i = surfaces.length - 1; i >= 0; i--) {
+    const s = surfaces[i];
+    if (s.id === e.id || x < s.x || y < s.y || x > s.x + s.w || y > s.y + s.h) continue;
+    if (s.type !== 'frame' && s.z > e.z) continue;
+    return s.type === 'image' ? false : isDark(s.fill ?? '#ffffff');
+  }
+  return true;
+}
+
+/** Color con el que se dibuja la tinta `c` de `e`, mirando qué hay debajo en la mayoría de `pts` ([x, y, …]). */
+export function inkOn(e: Pick<El, 'id' | 'z'>, c: string, pts: number[]): string {
+  if (!paperDark || flip(c) === c) return c;
+  let dark = 0;
+  for (let i = 0; i < pts.length; i += 2) if (darkUnder(e, pts[i], pts[i + 1])) dark++;
+  return dark * 2 > pts.length / 2 ? flip(c) : c;
+}
+
+const center = (e: El) => [e.x + e.w / 2, e.y + e.h / 2];
+/** Hasta 5 puntos repartidos a lo largo de un recorrido. */
+function along(p: number[]): number[] {
+  const n = p.length / 2;
+  if (n === 2) return [0.1, 0.3, 0.5, 0.7, 0.9].flatMap((t) => [p[0] + (p[2] - p[0]) * t, p[1] + (p[3] - p[1]) * t]);
+  return [0.1, 0.3, 0.5, 0.7, 0.9].flatMap((t) => { const i = Math.min(n - 1, Math.floor(t * n)) * 2; return [p[i], p[i + 1]]; });
+}
+
+/** Color de lo que se está por dibujar en un punto (encima de todo). */
+export const inkAt = (c: string, x: number, y: number) => inkOn({ id: '_', z: Infinity }, c, [x, y]);
+/** ¿El tablero se ve oscuro en ese punto? */
+export const darkAt = (x: number, y: number) => paperDark && darkUnder({ id: '_', z: Infinity }, x, y);
+
+/** Color del texto de un elemento (también para el editor). */
+export function textColor(e: El): string {
+  if (e.type === 'sticky') return e.color ?? (e.fill === '#1f1f1f' ? '#ffffff' : '#1a1a1a');
+  const c = e.color ?? '#1a1a1a';
+  return opaque(e) || e.highlight ? c : inkOn(e, c, center(e));
+}
+
 // --- texto ---------------------------------------------------------------
 
 const measureCtx = document.createElement('canvas').getContext('2d')!;
@@ -98,7 +169,7 @@ function drawText(ctx: CanvasRenderingContext2D, e: El, box: Rect, pad: number, 
   const text = e.text;
   if (!text || app.editing === e.id) return;
   if ((e.fontSize || 14) * currentZoom < 2) {
-    ctx.fillStyle = 'rgba(0,0,0,0.14)';
+    ctx.fillStyle = isDark(textColor(e)) ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.2)';
     ctx.fillRect(box.x + pad, box.y + box.h / 2 - box.h * 0.06, Math.max(4, box.w - pad * 2), box.h * 0.12);
     return;
   }
@@ -115,6 +186,7 @@ function drawText(ctx: CanvasRenderingContext2D, e: El, box: Rect, pad: number, 
   ctx.textBaseline = 'middle';
   ctx.textAlign = align;
   const x = align === 'left' ? box.x + pad : align === 'right' ? box.x + box.w - pad : box.x + box.w / 2;
+  const color = textColor(e);
   ctx.save();
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
@@ -126,7 +198,7 @@ function drawText(ctx: CanvasRenderingContext2D, e: El, box: Rect, pad: number, 
       ctx.fillStyle = e.highlight;
       ctx.fillRect(lx - 1, y, lw + 2, lh);
     }
-    ctx.fillStyle = e.color ?? (e.type === 'sticky' && e.fill === '#1f1f1f' ? '#ffffff' : '#1a1a1a');
+    ctx.fillStyle = color;
     ctx.fillText(line, x, y + lh / 2);
     if (e.underline || e.strike) {
       ctx.fillRect(lx, e.strike ? y + lh / 2 : y + lh / 2 + size * 0.55, lw, Math.max(1, size / 14));
@@ -248,7 +320,7 @@ function arrowHead(ctx: CanvasRenderingContext2D, x: number, y: number, fx: numb
 function drawLine(ctx: CanvasRenderingContext2D, b: Board, e: El) {
   const p = routePoints(b, e);
   const w = e.strokeWidth ?? 2;
-  ctx.strokeStyle = ctx.fillStyle = withAlpha(e.stroke ?? '#1a1a1a', e.strokeOpacity);
+  ctx.strokeStyle = ctx.fillStyle = withAlpha(inkOn(e, e.stroke ?? '#1a1a1a', along(p)), e.strokeOpacity);
   ctx.lineWidth = w;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -275,9 +347,9 @@ function drawLine(ctx: CanvasRenderingContext2D, b: Board, e: El) {
     const size = e.fontSize || 14;
     ctx.font = fontOf(e, size);
     const tw = ctx.measureText(e.text).width;
-    ctx.fillStyle = app.bg;
+    ctx.fillStyle = paper;
     ctx.fillRect(mx - tw / 2 - 4, my - size * 0.7, tw + 8, size * 1.4);
-    ctx.fillStyle = e.color ?? '#1a1a1a';
+    ctx.fillStyle = paperDark ? flip(e.color ?? '#1a1a1a') : e.color ?? '#1a1a1a';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(e.text, mx, my);
@@ -312,16 +384,19 @@ export function smoothPath(ctx: CanvasRenderingContext2D, p: number[]) {
 }
 
 function drawStroke(ctx: CanvasRenderingContext2D, e: El) {
+  const pts = strokeWorldPoints(e);
   ctx.save();
   if (e.highlighter) {
+    // «multiply» sobre oscuro no se ve
+    const dark = paperDark && along(pts).filter((_, i, a) => i % 2 === 0 && darkUnder(e, a[i], a[i + 1])).length > 2;
     ctx.globalAlpha = 0.4;
-    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalCompositeOperation = dark ? 'screen' : 'multiply';
   }
-  ctx.strokeStyle = e.stroke ?? '#1a1a1a';
+  ctx.strokeStyle = inkOn(e, e.stroke ?? '#1a1a1a', along(pts));
   ctx.lineWidth = e.strokeWidth ?? 2;
   ctx.lineCap = e.highlighter ? 'square' : 'round';
   ctx.lineJoin = 'round';
-  smoothPath(ctx, strokeWorldPoints(e));
+  smoothPath(ctx, pts);
   ctx.stroke();
   ctx.restore();
 }
@@ -376,7 +451,7 @@ export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom
     case 'text': {
       if (e.fill && e.fill !== 'transparent') { ctx.fillStyle = withAlpha(e.fill, e.fillOpacity); ctx.fillRect(e.x, e.y, e.w, e.h); }
       if (e.stroke && e.stroke !== 'transparent' && (e.strokeWidth ?? 0) > 0) {
-        ctx.strokeStyle = withAlpha(e.stroke, e.strokeOpacity);
+        ctx.strokeStyle = withAlpha(opaque(e) ? e.stroke : inkOn(e, e.stroke, center(e)), e.strokeOpacity);
         ctx.lineWidth = e.strokeWidth!;
         dash(ctx, e.strokeStyle, e.strokeWidth!);
         ctx.strokeRect(e.x, e.y, e.w, e.h);
@@ -391,7 +466,7 @@ export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom
       if (e.fill && e.fill !== 'transparent') { ctx.fillStyle = withAlpha(e.fill, e.fillOpacity); ctx.fill(); }
       const sw = e.strokeWidth ?? 2;
       if (sw > 0 && e.stroke !== 'transparent') {
-        ctx.strokeStyle = withAlpha(e.stroke ?? '#1a1a1a', e.strokeOpacity);
+        ctx.strokeStyle = withAlpha(opaque(e) ? e.stroke ?? '#1a1a1a' : inkOn(e, e.stroke ?? '#1a1a1a', center(e)), e.strokeOpacity);
         ctx.lineWidth = sw;
         ctx.lineJoin = 'round';
         dash(ctx, e.strokeStyle, sw);
@@ -412,7 +487,7 @@ export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom
       ctx.strokeRect(e.x, e.y, e.w, e.h);
       const size = 13 / zoom;
       ctx.font = `500 ${size}px ${FONT_FALLBACK}`;
-      ctx.fillStyle = '#5a5a5a';
+      ctx.fillStyle = paperDark ? '#b8b8bd' : '#5a5a5a';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
       ctx.fillText(e.text || 'Marco', e.x, e.y - 5 / zoom);
@@ -455,8 +530,9 @@ export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom
   }
 }
 
-/** Dibuja todos los elementos visibles en `view` (null = todos). */
-export function drawBoard(ctx: CanvasRenderingContext2D, b: Board, view: Rect | null, zoom: number, els: El[] = b.all()) {
+/** Dibuja todos los elementos visibles en `view` (null = todos). `bg`: el fondo sobre el que se dibuja. */
+export function drawBoard(ctx: CanvasRenderingContext2D, b: Board, view: Rect | null, zoom: number, els: El[] = b.all(), bg = app.bg) {
+  setPaper(b, bg);
   for (const e of els) {
     if (view && !intersects(view, inflate(bounds(b, e), e.type === 'comment' ? 40 / zoom : (e.strokeWidth ?? 2) + 20))) continue;
     drawElement(ctx, b, e, zoom);

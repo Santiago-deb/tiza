@@ -1,7 +1,7 @@
 // Lienzo: dibujo en pantalla y todo lo que se hace con el puntero.
 import { app } from './app';
 import { bounds, contains, intersects, linePoints, uid, type El, type Rect } from './model';
-import { drawBoard, drawElement, routePoints, shapePath, smoothPath, strokeWorldPoints, textHeight } from './render';
+import { darkAt, drawBoard, drawElement, inkAt, routePoints, shapePath, smoothPath, strokeWorldPoints, textHeight } from './render';
 import { recognize } from './recognize';
 import { startEdit } from './textedit';
 
@@ -159,7 +159,7 @@ export function render() {
   // borradores de lo que se está creando
   if (drag?.kind === 'create') drawCreateDraft(drag);
   if (drag?.kind === 'line') {
-    const tmp: El = { id: '_', type: 'line', x: 0, y: 0, w: 0, h: 0, z: 0, pts: [drag.x0, drag.y0, drag.x1, drag.y1], from: drag.from, fromAt: drag.fromAt, to: drag.to, toAt: drag.toAt, ...lineStyle() };
+    const tmp: El = { id: '_', type: 'line', x: 0, y: 0, w: 0, h: 0, z: Infinity, pts: [drag.x0, drag.y0, drag.x1, drag.y1], from: drag.from, fromAt: drag.fromAt, to: drag.to, toAt: drag.toAt, ...lineStyle() };
     ctx.globalAlpha = 0.85;
     drawElement(ctx, app.board, tmp, zoom);
     ctx.globalAlpha = 1;
@@ -167,8 +167,9 @@ export function render() {
   if (drag?.kind === 'stroke') {
     const hl = app.tool === 'highlighter';
     ctx.save();
-    if (hl) { ctx.globalAlpha = 0.4; ctx.globalCompositeOperation = 'multiply'; }
-    ctx.strokeStyle = hl ? app.highlighter.color : app.pen.color;
+    const [px, py] = drag.pts;
+    if (hl) { ctx.globalAlpha = 0.4; ctx.globalCompositeOperation = darkAt(px, py) ? 'screen' : 'multiply'; }
+    ctx.strokeStyle = inkAt(hl ? app.highlighter.color : app.pen.color, px, py);
     ctx.lineWidth = hl ? app.highlighter.width : app.pen.width;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -334,7 +335,7 @@ function drawToolCursor() {
   }
   if (app.tool === 'pen' || app.tool === 'highlighter' || app.tool === 'smart') {
     const hl = app.tool === 'highlighter';
-    const color = hl ? app.highlighter.color : app.pen.color;
+    const color = inkAt(hl ? app.highlighter.color : app.pen.color, ...app.toWorld(x, y));
     const r = Math.max(2, ((hl ? app.highlighter.width : app.pen.width) * app.cam.zoom) / 2);
     ctx.save();
     ctx.globalAlpha = hl ? 0.45 : 1;

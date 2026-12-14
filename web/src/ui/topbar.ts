@@ -92,7 +92,7 @@ function boardMenu(): MenuItem[] {
         { label: 'Abrir copia .tiza', icon: 'open', action: importBackup },
         { separator: true },
         { label: starred().has(app.boardId) ? 'Quitar de destacados' : 'Destacar este tablero', icon: 'star', action: () => starBtn.click() },
-        { label: 'Color de fondo', icon: 'fill', submenu: () => BG_COLORS.map(([n, c]) => ({ label: n, swatch: c, radio: () => app.bg === c, action: () => { app.board.transact(() => app.board.meta.set('bg', c)); app.redraw(); } })) },
+        { label: 'Color de fondo', icon: 'fill', submenu: () => [['Automático (según el tema)', ''] as [string, string], ...BG_COLORS].map(([n, c]) => ({ label: n, swatch: c || (s.dark ? '#2e2e2e' : '#f2f2f2'), radio: () => app.ownBg === c, action: () => { app.board.transact(() => (c ? app.board.meta.set('bg', c) : app.board.meta.delete('bg'))); app.redraw(); } })) },
         { label: 'Vista de inicio', icon: 'home', hint: 'guardar la vista actual', action: () => { app.board.transact(() => app.board.meta.set('startView', JSON.stringify(app.cam))); toast('Vista de inicio guardada'); } },
         { label: 'Historial de versiones', icon: 'history', action: openHistory },
         { label: 'Detalles', icon: 'info', action: details },

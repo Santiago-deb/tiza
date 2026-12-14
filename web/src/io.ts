@@ -3,7 +3,7 @@ import { app } from './app';
 import { pasteInternal, isOwnClipboard } from './actions';
 import { pointerWorld } from './canvas';
 import { bounds, unionRect, type El, type Rect } from './model';
-import { drawBoard } from './render';
+import { drawBoard, setPaper } from './render';
 import { openBoard } from './session';
 import { openFile, saveAs } from './storage';
 import { toast } from './ui/dom';
@@ -13,7 +13,7 @@ function slug(s: string) {
 }
 
 /** Dibuja una zona del tablero en un canvas nuevo. */
-export function renderRegion(r: Rect, scale: number, bg: string | null = app.bg, only?: Set<string>): HTMLCanvasElement {
+export function renderRegion(r: Rect, scale: number, bg: string | null = app.paper, only?: Set<string>): HTMLCanvasElement {
   const max = 8192;
   scale = Math.min(scale, max / Math.max(r.w, 1), max / Math.max(r.h, 1));
   const c = document.createElement('canvas');
@@ -24,7 +24,8 @@ export function renderRegion(r: Rect, scale: number, bg: string | null = app.bg,
   ctx.setTransform(scale, 0, 0, scale, -r.x * scale, -r.y * scale);
   const prevSel = app.sel, prevEdit = app.editing;
   app.editing = null;
-  drawBoard(ctx, app.board, null, scale, only ? app.board.all().filter((e) => only.has(e.id)) : undefined);
+  drawBoard(ctx, app.board, null, scale, only ? app.board.all().filter((e) => only.has(e.id)) : undefined, bg ?? '#ffffff');
+  setPaper(app.board, app.bg);
   app.sel = prevSel;
   app.editing = prevEdit;
   return c;
@@ -46,7 +47,7 @@ export async function exportPNG(selectionOnly = false) {
   const ids = selectionOnly && app.sel.size ? new Set(app.sel) : undefined;
   const r = contentBounds(ids);
   if (!r) { toast('El tablero está vacío'); return; }
-  const c = renderRegion(r, 2, ids ? null : app.bg, ids);
+  const c = renderRegion(r, 2, ids ? null : app.paper, ids);
   const bytes = new Uint8Array(await (await toBlob(c)).arrayBuffer());
   if (await saveAs(slug(app.board.title) + '.png', bytes, 'png', 'Imagen PNG')) toast('Imagen exportada');
 }

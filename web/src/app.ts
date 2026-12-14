@@ -47,7 +47,7 @@ export const PALETTE = [
 ];
 
 export const BG_COLORS: [string, string][] = [
-  ['Blanco', '#ffffff'], ['Gris claro (predeterminado)', '#f2f2f2'], ['Gris', '#6b6b6b'], ['Gris oscuro', '#2e2e2e'],
+  ['Blanco', '#ffffff'], ['Gris claro', '#f2f2f2'], ['Gris', '#6b6b6b'], ['Gris oscuro', '#2e2e2e'],
   ['Negro', '#000000'], ['Celeste', '#eaf5fd'], ['Lila claro', '#eceefe'], ['Violeta claro', '#f2eafa'],
   ['Rosa claro', '#fde9ef'], ['Amarillo claro', '#fef8e2'], ['Verde claro', '#eaf7e4'],
 ];
@@ -137,7 +137,12 @@ export class App {
   }
 
   // --- cámara ---
-  get bg(): string { return (this.board.meta.get('bg') as string) || '#f2f2f2'; }
+  /** Color elegido a mano para este tablero ('' = automático). */
+  get ownBg(): string { return (this.board.meta.get('bg') as string) || ''; }
+  /** Fondo en pantalla: el elegido o, si es automático, el del tema. */
+  get bg(): string { return this.ownBg || (this.settings.dark ? '#2e2e2e' : '#f2f2f2'); }
+  /** Fondo al exportar: el tema de la interfaz no cuenta, así los PDF y las imágenes salen claros. */
+  get paper(): string { return this.ownBg || '#f2f2f2'; }
 
   toScreen(x: number, y: number): [number, number] {
     return [(x - this.cam.x) * this.cam.zoom, (y - this.cam.y) * this.cam.zoom];

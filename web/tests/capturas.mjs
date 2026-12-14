@@ -66,14 +66,11 @@ export default async function (t) {
   await t.eval(`B.view(-365, -172, 0.82)`);
   await shot('tablero');
 
-  // tema oscuro con la paleta de comandos
-  await t.eval(`(() => { tiza.setSetting('dark', true); tiza.board.meta.set('bg', '#2e2e2e'); for (const e of tiza.board.all()) if (e.type === 'text' && !e.color) tiza.board.update(e.id, { color: '#ffffff' }); for (const e of tiza.board.all()) if (e.type === 'line') tiza.board.update(e.id, { stroke: '#e6e6e6' }); return 1; })()`);
-  await t.click(1300, 500);
-  await t.key('k', { code: 'KeyK', modifiers: 2 });
-  console.log('paleta', await t.eval(`document.querySelectorAll('.palette').length`));
+  // tema oscuro
+  await t.eval(`tiza.setSetting('dark', true)`);
   await shot('oscuro');
   await esc();
-  await t.eval(`(() => { tiza.setSetting('dark', false); tiza.board.meta.set('bg', '#f2f2f2'); return 1; })()`);
+  await t.eval(`(() => { tiza.setSetting('dark', false); return 1; })()`);
 
   // chat con el selector de modelo
   await t.eval(DEMO);

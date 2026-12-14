@@ -1,7 +1,7 @@
 // Edición de texto en el lugar: un cuadro editable encima del elemento.
 import { app } from './app';
 import { linePoints, type El } from './model';
-import { fontOf, textHeight, textSize, TEXT_PAD } from './render';
+import { fontOf, textColor, textHeight, textSize, TEXT_PAD } from './render';
 
 let box: HTMLDivElement | null = null;
 let field: HTMLElement | null = null;
@@ -44,7 +44,7 @@ function place() {
   f.style.font = fontOf(e, size);
   f.style.lineHeight = String(e.lineHeight ?? (e.type === 'text' ? 1.4 : 1.3));
   f.style.textAlign = e.align ?? (e.type === 'text' ? 'left' : 'center');
-  f.style.color = e.color ?? (e.type === 'sticky' && e.fill === '#1f1f1f' ? '#fff' : '#1a1a1a');
+  f.style.color = textColor(e);
   f.style.textDecoration = [e.underline && 'underline', e.strike && 'line-through'].filter(Boolean).join(' ');
   f.style.padding = (e.type === 'sticky' ? 12 : e.type === 'text' ? TEXT_PAD : 10) + 'px';
   box.style.alignItems = e.type === 'text' ? 'flex-start' : e.valign === 'top' ? 'flex-start' : e.valign === 'bottom' ? 'flex-end' : 'center';

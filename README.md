@@ -96,11 +96,11 @@ El puente solo escucha en `127.0.0.1` y pide un token aleatorio. Lo que el agent
     <td><b>12 plantillas.</b> Mapa mental, kanban, lluvia de ideas, apuntes Cornell, FODA, línea de tiempo, retrospectiva y más.</td>
   </tr>
   <tr>
-    <td><img src="docs/capturas/oscuro.png" alt="El tema oscuro con la paleta de comandos abierta"></td>
+    <td><img src="docs/capturas/oscuro.png" alt="El mismo tablero en tema oscuro"></td>
     <td><img src="docs/capturas/modelo.png" alt="El chat con el menú para elegir modelo y cuánto piensa"></td>
   </tr>
   <tr>
-    <td><b>Tema oscuro y paleta de comandos.</b> Con <kbd>Ctrl</kbd>+<kbd>K</kbd> llegás a las funciones sin soltar el teclado.</td>
+    <td><b>Tema oscuro.</b> El tablero también se oscurece, y los textos y líneas negros pasan a verse claros. Al exportar, todo sale en claro.</td>
     <td><b>Asistente a tu medida.</b> Elegís el modelo y cuánto piensa: rápido para dibujar, a fondo para pensar.</td>
   </tr>
 </table>
