@@ -66,8 +66,17 @@ Claude Code / Codex ──stdio (MCP)──▶ tiza-mcp.mjs ◀──HTTP 127.0.
 - Chat: modelo y esfuerzo propios, elegidos en el selector del cuadro (por defecto Sonnet 5.5 · bajo: responde en ~10 s).
   Usa un prompt de sistema propio (`--system-prompt`, más corto que el de Claude Code) y no carga herramientas de la
   computadora; "Usar mis skills" agrega solo `Skill` y `Read`.
-- Sesiones vinculadas: un Claude Code de la terminal (o Codex) con el MCP `tiza` aparece en el selector "Quién responde".
-  Lo que el usuario escribe le llega por `wait_message` (y adjunto a cualquier otra respuesta); contesta con `say`.
+- Sesiones vinculadas: cada Claude Code de la terminal (o Codex) que se conectó tiene su botón debajo de ✦ y su propio cuadro
+  (`createPanel(root, button, agent)`: el mismo componente que el de ✦; uno abierto a la vez). Sus charlas van aparte, en
+  `tiza.ai.sesiones.<tablero>`, con el id de la sesión: al retomarla con `--resume` sigue la misma charla.
+- Mod «tiza» (`claude-code/tiza/hooks/register.ts`): corre dentro de la sesión y la une con el chat.
+  `Tiza → POST /message → puente → GET /inbox (espera larga) → $.prompt.submit` y
+  `turn.step / turn.complete → POST /event → puente → cola /poll (chat_event) → Tiza`. Encuentra su puente por `ppid` en
+  `agentes/*.json` (el id de sesión cambia con /clear). `POST /stop` corta el turno. Con el mod, `wait_message` contesta enseguida que no hace falta,
+  `say` queda solo como globo y la sesión no se desvincula a los 10 min (el cursor quieto sí se esconde).
+  Los mensajes entran como de un plugin (`asUser`): Claude los lee como del usuario, pero no valen como su permiso para acciones delicadas.
+  Al cambiar el mod hay que subir `version` en su `plugin.json`: Claude Code usa una copia instalada.
+- Sin el mod (Codex), lo que el usuario escribe llega por `wait_message` (y adjunto a cualquier otra respuesta); contesta con `say`.
   El puente detecta el modelo de esa sesión (registro `~/.claude/projects/*/<CLAUDE_CODE_SESSION_ID>.jsonl`) y su
   esfuerzo (`CLAUDE_EFFORT`), lo anota en `agentes/<pid>.json` cada 10 s, y el chat de Tiza pasa a usar los mismos.
 - Seleccionar texto (`ui/textselect.ts`): WebKitGTK puede borrar sola la selección del navegador mientras se arrastra (visto en
@@ -89,4 +98,4 @@ abajo (`placeFollowers`), sin taparse entre sí ni a los que están dibujando.
 
 - `cargo test --workspace`: núcleo (fusión, archivo, reconocimiento) y almacenamiento.
 - `web/tests/drive.mjs`: maneja un Chromium sin ventana por CDP (sin dependencias) y corre escenarios
-  (`basico.mjs`, `menus.mjs`) que hacen clics reales y sacan capturas. Requiere `npm --prefix web run build && npx --prefix web vite preview --port 5199`.
+  (`basico.mjs`, `menus.mjs`, `mcp.mjs`, `sesion.mjs`: chat con una sesión vinculada, sin Claude) que hacen clics reales y sacan capturas. Requiere `npm --prefix web run build && npx --prefix web vite preview --port 5199`.

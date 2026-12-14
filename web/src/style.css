@@ -302,6 +302,14 @@ body.presenting .topbar-left, body.presenting .topbar-right, body.presenting .to
 .ai-btn:active { transform: scale(.94); }
 .ai-btn.on { background: #ffd02f; color: #1a1a1a; box-shadow: 0 0 0 4px var(--panel), var(--shadow); }
 .ai-btn.on:hover { background: #ffd84f; }
+/* chat con una sesión vinculada: del color de su cursor; entra y sale con la sesión */
+.ai-btn.session { position: relative; color: #fff; background: var(--bot); margin-top: -2px; opacity: 0; transform: scale(.6); transition: opacity .2s, transform .28s cubic-bezier(.2, 1.4, .4, 1), filter .18s; }
+.ai-btn.session svg { fill: none; }
+.ai-btn.session.show { opacity: 1; transform: none; }
+.ai-btn.session:hover { filter: brightness(1.15); }
+.ai-btn.session.on { color: #fff; box-shadow: 0 0 0 3px var(--panel), 0 0 0 5px var(--bot); }
+.ai-btn { position: relative; }
+.ai-btn.unread::after { content: ""; position: absolute; top: -3px; right: -3px; width: 12px; height: 12px; border-radius: 50%; background: #ffd02f; border: 2px solid var(--panel); }
 
 /* brillo que sube desde el cuadro al abrir y se desvanece (~1,4 s) */
 .ai-glow { position: fixed; left: 50%; bottom: 70px; width: 680px; height: 210px; transform: translateX(-50%); pointer-events: none; z-index: 40; opacity: 0; }
@@ -321,6 +329,11 @@ body.reduce-motion .ai-glow { display: none; }
 .assistant.open { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
 .assistant-card { background: var(--panel); border-radius: 18px; box-shadow: 0 0 0 1px var(--line), 0 12px 40px rgba(0, 0, 0, .16); display: flex; flex-direction: column; overflow: hidden; transition: box-shadow .2s; }
 .assistant.running .assistant-card { box-shadow: 0 0 0 1.5px #ffd02f, 0 12px 40px rgba(0, 0, 0, .16); }
+.assistant.session.running .assistant-card { box-shadow: 0 0 0 1.5px var(--bot), 0 12px 40px rgba(0, 0, 0, .16); }
+.assistant.session .assistant-who, .assistant.session .model-pill { cursor: default; }
+.assistant.session .assistant-who:hover, .assistant.session .model-pill:hover { background: none; color: inherit; }
+.assistant-who { min-width: 0; }
+.who-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px; }
 .assistant-head { display: flex; align-items: center; gap: 2px; padding: 8px 8px 6px 8px; }
 .assistant-head .grow { flex: 1; }
 .assistant-head .icon-btn { width: 30px; height: 30px; border-radius: 8px; color: var(--muted); }

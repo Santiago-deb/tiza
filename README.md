@@ -35,14 +35,21 @@ Hay dos formas de usarlo. Las dos necesitan [Claude Code](https://claude.com/cla
 
 El botón ✦ abre un cuadro de chat abajo al centro. No hay que configurar nada: usa el Claude Code que ya tenés instalado.
 
+![El chat de Tiza con la respuesta de Claude y su cursor señalando una nota](docs/capturas/asistente.png)
+
 - Contesta con texto, dibujando, o señalando dónde está algo.
 - Elegís el modelo (Sonnet, Opus, Fable o Haiku) y cuánto piensa.
 - Marcás un fragmento de una respuesta y preguntás sobre eso, o editás un mensaje tuyo y la charla sigue desde ahí.
 - Cada tablero guarda sus charlas: se pueden buscar, fijar, renombrar, exportar y borrar.
 
-### Tu sesión de la terminal
+### Tu sesión de la terminal, sin salir del tablero
 
-Conectás una sesión de Claude Code que ya tiene el contexto de tu proyecto:
+Conectás una sesión de Claude Code que ya tiene el contexto de tu proyecto (o de lo que estás estudiando) y le hablás desde
+Tiza. Debajo de ✦ aparece un botón marrón con su propio chat: lo que escribís viaja a la terminal y la respuesta vuelve en vivo.
+
+![Desde Tiza se le pide a la sesión que corrija una derivada: subraya el error en el tablero y lo explica en el chat](docs/capturas/sesion.png)
+
+<sub>Captura real: Claude Code con Sonnet 5.5 corrigiendo un ejercicio.</sub>
 
 1. Abrí Tiza una vez, para que copie el puente a su carpeta, y registralo:
 
@@ -50,13 +57,18 @@ Conectás una sesión de Claude Code que ya tiene el contexto de tu proyecto:
    claude mcp add tiza -s user -- node ~/.local/share/ar.tiza.app/tiza-mcp.mjs --name "Claude Code"
    ```
 
-2. Abrí una sesión nueva de Claude Code y decile: *"conectate a Tiza y esperá mis mensajes"*.
-3. En el chat de Tiza, tocá el nombre de arriba a la izquierda y elegí **Claude Code · sesión vinculada**.
+2. Dentro de Claude Code, instalá el mod que lleva y trae los mensajes:
 
-![El chat de Tiza con la respuesta de Claude Code y su cursor señalando una nota](docs/capturas/asistente.png)
+   ```
+   /plugin install tiza --marketplace Santiago-deb/tiza
+   ```
 
-Su cursor aparece recién cuando se lo pedís, y se va si le decís que se desconecte o tras 10 minutos sin uso.
-Todo lo que dibuja se deshace con <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
+3. Abrí una sesión nueva y decile: *"conectate a Tiza"*.
+
+- Lo que escribís en la terminal también se ve en Tiza, y podés detener una respuesta o sumar algo a la mitad.
+- Los permisos y las preguntas con opciones se contestan en la terminal; el chat te avisa.
+- El botón aparece solo si se lo pedís a la sesión, y se va cuando le decís que se desconecte o la cerrás.
+- Todo lo que dibuja se deshace con <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
 
 <details>
 <summary><b>Otros agentes y cómo funciona</b></summary>
@@ -158,6 +170,7 @@ cargo test --workspace   # pruebas del núcleo
 | [`src-tauri/`](src-tauri) | App de escritorio: archivos, historial y conexión con los agentes |
 | [`web/`](web) | Interfaz en TypeScript sobre Canvas 2D, sin framework |
 | [`mcp/`](mcp) | Puente MCP |
+| [`claude-code/tiza/`](claude-code/tiza) | Mod de Claude Code: chat entre tu sesión y Tiza |
 | [`docs/`](docs) | [Arquitectura](docs/ARQUITECTURA.md), [registro de avances](docs/PROGRESO.md) e [investigación](docs/INVESTIGACION.md) |
 
 El tablero es un documento [Yjs](https://yjs.dev) (CRDT), así que dos copias editadas por separado se pueden unir sin pisarse.

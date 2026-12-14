@@ -11,7 +11,14 @@ import { canvas } from './canvas';
 import { storage, isTauri } from './storage';
 import { toast, h } from './ui/dom';
 
-export interface AgentInfo { name: string; role?: 'chat' | 'session'; linked?: boolean; color?: string; port: number; token: string; pid: number; model?: string; effort?: string; session?: string }
+export interface AgentInfo { name: string; role?: 'chat' | 'session'; linked?: boolean; color?: string; port: number; token: string; pid: number; model?: string; effort?: string; session?: string; title?: string; chat?: boolean }
+
+/** Lo que cuenta el mod «tiza» de la sesión vinculada (ver claude-code/tiza/hooks/register.ts). */
+export type ChatEvent =
+  | { k: 'vos' | 'text' | 'info'; text: string }
+  | { k: 'start' | 'wait' | 'go' }
+  | { k: 'tool'; name: string }
+  | { k: 'end'; reason: string; text: string };
 
 interface Presence {
   key: string;
@@ -134,6 +141,9 @@ function moveTo(p: Presence, x: number, y: number, ms = 450): Promise<void> {
   return new Promise((ok) => setTimeout(ok, ms));
 }
 
+/** Una sesión vinculada que no hace nada hace rato: el cursor se esconde (su botón de chat queda). */
+const idle = (p: Presence) => !pinned.has(p.key) && Date.now() - p.seen > 10 * 60e3;
+
 let last = performance.now();
 
 app.on('render', () => {
@@ -150,6 +160,7 @@ app.on('render', () => {
   let moving = false;
   placeFollowers(ctx);
   for (const p of presences.values()) {
+    if (idle(p)) continue;
     const k = 1 - Math.pow(Date.now() > p.busyUntil ? 0.9 : 0.8, dt / 16);
     p.x += (p.tx - p.x) * k;
     p.y += (p.ty - p.y) * k;
@@ -180,7 +191,7 @@ function cursorSize(ctx: CanvasRenderingContext2D, p: Presence) {
 
 /** Los que observan siguen al usuario a una distancia prudente, en fila hacia abajo para no taparse entre sí ni a los que trabajan. */
 function placeFollowers(ctx: CanvasRenderingContext2D) {
-  const all = [...presences.values()].map((p) => ({ p, busy: Date.now() <= p.busyUntil, ...cursorSize(ctx, p) }));
+  const all = [...presences.values()].filter((p) => !idle(p)).map((p) => ({ p, busy: Date.now() <= p.busyUntil, ...cursorSize(ctx, p) }));
   const taken = all.filter((a) => a.busy).map((a) => { const [x, y] = app.toScreen(a.p.tx, a.p.ty); return { x, y, w: a.w, h: a.h }; });
   for (const a of all) {
     if (a.busy) continue;
@@ -542,13 +553,12 @@ const TOOLS: Record<string, (p: Presence, input: Input) => Promise<unknown> | un
     p.bubble = document.body.classList.contains('assistant-open') ? '' : text.replace(/\*\*|__|`|^#+ /gm, '').replace(/\n{2,}/g, '\n');
     p.bubbleUntil = Date.now() + Math.min(12000, 3000 + text.length * 60);
     p.busyUntil = Math.max(p.busyUntil, Date.now() + 1200);
-    sayListeners.forEach((f) => f(p.name, p.color, text));
     app.redraw();
     return { ok: true };
   },
 };
 
-/** Manda un mensaje del chat de Tiza a una sesión vinculada (le llega por wait_message). */
+/** Manda un mensaje del chat de Tiza a una sesión vinculada (entra por el mod «tiza» o, sin él, por wait_message). */
 export async function sendToAgent(pid: string, text: string) {
   const a = sessions.get(pid);
   if (!a) throw new Error('La sesión se desconectó');
@@ -556,7 +566,14 @@ export async function sendToAgent(pid: string, text: string) {
   if (!res.ok) throw new Error('No se pudo entregar el mensaje');
 }
 
-export const sayListeners = new Set<(name: string, color: string, text: string) => void>();
+/** Corta la respuesta en curso de una sesión vinculada. */
+export async function stopAgent(pid: string) {
+  const a = sessions.get(pid);
+  if (a) await fetch(`http://127.0.0.1:${a.port}/stop`, { method: 'POST', headers: { 'tiza-token': a.token } }).catch(() => undefined);
+}
+
+export const sayListeners = new Set<(a: AgentInfo, text: string) => void>();
+export const chatListeners = new Set<(a: AgentInfo, e: ChatEvent) => void>();
 
 function pointToast(p: Presence, msg: string, go: () => void) {
   const t = h('div.toast.agent-toast', {},
@@ -598,6 +615,15 @@ export function connect(a: AgentInfo) {
         if (res.status !== 200) continue;
         const job = (await res.json()) as { id: number; tool: string; input: Input };
         p.seen = Date.now();
+        if (job.tool === 'chat_event') { // no es un pedido: nadie espera respuesta
+          const s = sessions.get(key);
+          if (s) s.chat = true; // antes de que la próxima lectura de la carpeta lo diga
+          for (const e of (job.input.events as ChatEvent[]) ?? []) chatListeners.forEach((f) => f(a, e));
+          app.redraw();
+          continue;
+        }
+        // con el chat puenteado, lo que dice la sesión ya se lee en el chat: say queda solo como globo
+        if (job.tool === 'say' && !sessions.get(key)?.chat) sayListeners.forEach((f) => f(a, str(job.input.text) ?? ''));
         let body: unknown;
         try {
           const fn = TOOLS[job.tool];
@@ -637,9 +663,9 @@ export function startAgents() {
       const alive = new Set(list.map((a) => `${a.pid}`));
       for (const a of list) {
         const prev = sessions.get(`${a.pid}`);
-        if (prev && (prev.model !== a.model || prev.effort !== a.effort)) {
+        if (prev && (prev.model !== a.model || prev.effort !== a.effort || prev.chat !== a.chat || prev.title !== a.title)) {
           sessions.set(`${a.pid}`, a);
-          if (a.model) sessionModelListeners.forEach((f) => f(a));
+          if (a.model && (prev.model !== a.model || prev.effort !== a.effort)) sessionModelListeners.forEach((f) => f(a));
           changed();
         }
         connect(a);

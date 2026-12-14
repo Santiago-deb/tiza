@@ -9,7 +9,7 @@ import {
   ArrowUp, RotateCcw, Shapes, Share2, Slash, Smartphone, Smile, Sparkles, Spline, Square, Star, StickyNote, Strikethrough, Tablet,
   Timer, Trash2, Triangle, Type, Underline, Undo2, Upload, Users, WandSparkles, X, Accessibility, SlidersHorizontal,
   Pencil, Zap, Check, Cylinder, Kanban, Table, GitCommitHorizontal, Presentation, Workflow, Columns3, Image,
-  CornerDownRight, Sun, Bot, CloudUpload, FolderOpen, FileDown, Command, Group, Ungroup, ArrowUpToLine,
+  CornerDownRight, Sun, Bot, SquareTerminal, CloudUpload, FolderOpen, FileDown, Command, Group, Ungroup, ArrowUpToLine,
   ArrowDownToLine, Paintbrush, ClipboardPaste, Info, Pointer, Vote, NotebookPen, Star as StarIcon,
 } from 'lucide';
 
@@ -30,7 +30,7 @@ const ICONS = {
   text: Type, underline: Underline, undo: Undo2, upload: Upload, users: Users, smart: WandSparkles, x: X,
   a11y: Accessibility, prefs: SlidersHorizontal, edit: Pencil, zap: Zap, check: Check, cylinder: Cylinder,
   kanban: Kanban, table: Table, timeline: GitCommitHorizontal, slides: Presentation, diagram: Workflow,
-  columns: Columns3, image: Image, elbow: CornerDownRight, sun: Sun, bot: Bot, 'cloud-upload': CloudUpload,
+  columns: Columns3, image: Image, elbow: CornerDownRight, sun: Sun, bot: Bot, terminal: SquareTerminal, 'cloud-upload': CloudUpload,
   open: FolderOpen, 'file-down': FileDown, command: Command, group: Group, ungroup: Ungroup,
   front: ArrowUpToLine, back: ArrowDownToLine, brush: Paintbrush, paste: ClipboardPaste, info: Info,
   laser: Pointer, vote: Vote, note: NotebookPen, starred: StarIcon,

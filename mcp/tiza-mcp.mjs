@@ -8,6 +8,11 @@
 // muestra el cursor del agente con su nombre y ejecuta las herramientas sobre el tablero abierto.
 // Una sesión (terminal, Codex…) se anota recién cuando usa una herramienta, o sea cuando el usuario le pidió algo en
 // Tiza: tenerla abierta no alcanza. Se borra con `disconnect`, tras 10 min sin uso o al cerrarse.
+//
+// Chat con la sesión: si la sesión tiene el mod «tiza» (claude-code/tiza), el mod se cuelga de este mismo servidor:
+//   GET /inbox  → lo que el usuario escribe en el panel de Tiza (el mod lo envía como un mensaje más de la sesión)
+//   POST /event → lo que pasa en la sesión (texto en vivo, herramientas, fin), que sigue viaje a Tiza por la cola
+// Sin el mod queda lo de siempre: wait_message para leer y say para contestar.
 // Sin dependencias: solo Node 18+.
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -75,7 +80,10 @@ function detectModel() {
     }
   }
   const effort = process.env.CLAUDE_EFFORT || parentArg('--effort') || undefined;
-  return { model: model || undefined, effort, session: sid ? sid.slice(0, 8) : undefined };
+  // nombre de la sesión (/rename o el automático), para distinguirlas en Tiza si hay varias
+  let title;
+  try { title = JSON.parse(readFileSync(join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'sessions', `${process.ppid}.json`), 'utf8')).name; } catch { /* otro cliente */ }
+  return { model: model || undefined, effort, session: sid ? sid.slice(0, 8) : undefined, title: typeof title === 'string' ? title.slice(0, 60) : undefined };
 }
 
 const log = (...a) => process.stderr.write('[tiza-mcp] ' + a.join(' ') + '\n');
@@ -173,7 +181,7 @@ const TOOLS = [
   },
   {
     name: 'wait_message',
-    description: 'Espera el próximo mensaje que el usuario te escriba desde el cuadro de chat de Tiza (eligiéndote como destinatario). Devuelve los mensajes pendientes o `none` si pasó el tiempo. Para quedarte vinculado a Tiza: llamala en bucle y respondé con say o dibujando.',
+    description: 'Espera el próximo mensaje que el usuario te escriba desde el cuadro de chat de Tiza (eligiéndote como destinatario). Devuelve los mensajes pendientes o `none` si pasó el tiempo. Solo hace falta si tu sesión no tiene el chat puenteado (te lo dice la respuesta): en ese caso llamala en bucle y respondé con say o dibujando.',
     inputSchema: { type: 'object', properties: { timeout_s: { type: 'number', description: 'máximo 120, por defecto 90' } } },
   },
   {
@@ -199,6 +207,22 @@ let lastSeen = 0;          // última vez que Tiza preguntó
 let seq = 0;
 const inbox = [];         // mensajes del usuario para este agente (desde el chat de Tiza)
 let inboxWaiter = null;   // resolve de un wait_message en curso
+let chatPoll = null;      // pedido abierto del mod (GET /inbox) esperando un mensaje
+let chatSeen = 0;         // última vez que el mod preguntó
+let stopAsked = false;    // el usuario tocó «Detener» en el panel
+/** ¿La sesión tiene el mod, o sea que los mensajes le llegan solos? */
+const bridged = () => !!chatPoll || Date.now() - chatSeen < 8000;
+const BRIDGED = 'El chat de Tiza ya está puenteado con esta sesión: lo que el usuario escriba ahí te llega solo, como un mensaje más, y lo que respondas acá se ve allá. No hace falta esperar ni usar say: terminá tu turno normalmente.';
+
+function deliverChat() {
+  if (!chatPoll || (!inbox.length && !stopAsked)) return;
+  const res = chatPoll;
+  chatPoll = null;
+  chatSeen = Date.now();
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ messages: inbox.splice(0, inbox.length), stop: stopAsked }));
+  stopAsked = false;
+}
 
 const ALLOWED_ORIGINS = /^(tauri:\/\/localhost|https?:\/\/tauri\.localhost|http:\/\/(localhost|127\.0\.0\.1):\d+)$/;
 
@@ -236,7 +260,38 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
   if (req.headers['tiza-token'] !== TOKEN) { res.writeHead(403); res.end(); return; }
   const url = new URL(req.url, 'http://x');
+  // --- lado del mod (la sesión de Claude Code) ---
+  if (req.method === 'GET' && url.pathname === '/inbox') {
+    if (!linked) { res.writeHead(410); res.end(); return; } // desvinculada: el mod deja de preguntar
+    chatPoll?.writeHead(204); chatPoll?.end();
+    chatPoll = res;
+    chatSeen = Date.now();
+    register();
+    if (inboxWaiter) { const w = inboxWaiter; inboxWaiter = null; w(); } // había un wait_message esperando: ya no hace falta
+    const t = setTimeout(() => { if (chatPoll === res) { chatPoll = null; chatSeen = Date.now(); res.writeHead(204); res.end(); } }, 20000);
+    res.on('close', () => { clearTimeout(t); if (chatPoll === res) chatPoll = null; });
+    deliverChat();
+    return;
+  }
+  if (req.method === 'POST' && url.pathname === '/event') {
+    try {
+      const { events } = JSON.parse(await readBody(req));
+      chatSeen = Date.now();
+      // con Tiza cerrada no se acumula nada
+      if (linked && Array.isArray(events) && Date.now() - lastSeen < 25000) { queue.push({ id: ++seq, tool: 'chat_event', input: { events } }); deliver(); }
+      res.writeHead(204); res.end();
+    } catch { res.writeHead(400); res.end(); }
+    return;
+  }
+  // --- lado de Tiza ---
   lastSeen = Date.now();
+  if (req.method === 'POST' && url.pathname === '/stop') {
+    stopAsked = true;
+    deliverChat();
+    if (!bridged()) stopAsked = false;
+    res.writeHead(204); res.end();
+    return;
+  }
   if (req.method === 'GET' && url.pathname === '/poll') {
     pollers.push(res);
     const t = setTimeout(() => { pollers = pollers.filter((p) => p !== res); res.writeHead(204); res.end(); }, 20000);
@@ -250,6 +305,7 @@ const server = http.createServer(async (req, res) => {
       if (typeof text === 'string' && text.trim()) {
         lastUse = Date.now();
         inbox.push({ text: text.slice(0, 20000), at: new Date().toLocaleTimeString() });
+        deliverChat();
         if (inboxWaiter) { const w = inboxWaiter; inboxWaiter = null; w(); }
       }
       res.writeHead(204); res.end();
@@ -294,14 +350,15 @@ async function handle(msg) {
     send({ jsonrpc: '2.0', id, result: {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'tiza', version: '0.3.0' },
+      serverInfo: { name: 'tiza', version: '0.4.0' },
       instructions:
         `Tiza es la pizarra infinita del usuario. Usá estas herramientas SOLO cuando te pida algo en Tiza o que te conectes: ` +
         `con la primera que uses, tu cursor aparece en su tablero con el nombre "${NAME}". Si te pide que te vayas, usá disconnect. ` +
         'Empezá con board_overview. Respondé dibujando en el tablero (notas, formas, conectores, trazos) o con texto corto (say). ' +
         'No tapes lo que ya hay: ubicá lo nuevo en un hueco cerca de la vista del usuario. Para ubicar algo usá find y point_at. ' +
         'Para ver dibujos a mano usá screenshot (pocas veces: cada imagen es cara). Todo lo que hacés se puede deshacer con Ctrl+Z. ' +
-        'Si el usuario te pide vincularte a Tiza, llamá wait_message en bucle: lo que te escriba en el chat de Tiza te llega ahí; respondé con say (admite Markdown) o dibujando.',
+        'Si el usuario te pide conectarte o vincularte a Tiza: llamá board_overview y después wait_message una vez. Si te contesta que el chat ya está puenteado, terminá tu turno: ' +
+        'lo que escriba en Tiza te llega como un mensaje más y tu respuesta se ve allá (admite Markdown). Si no, llamá wait_message en bucle y respondé con say o dibujando.',
     } });
     return;
   }
@@ -317,17 +374,18 @@ async function handle(msg) {
     }
     link();
     if (name === 'wait_message') {
+      if (bridged()) { send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: BRIDGED }] } }); return; }
       const secs = Math.max(1, Math.min(120, Number(params?.arguments?.timeout_s) || 90));
       if (!inbox.length) await new Promise((ok) => { inboxWaiter = ok; setTimeout(() => { if (inboxWaiter === ok) inboxWaiter = null; ok(); }, secs * 1000); });
       lastUse = Date.now();
       const msgs = inbox.splice(0, inbox.length);
-      send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: msgs.length ? JSON.stringify({ user_messages: msgs }) : 'none' }] } });
+      send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: msgs.length ? JSON.stringify({ user_messages: msgs }) : bridged() ? BRIDGED : 'none' }] } });
       return;
     }
     const { result, error } = await callTiza(name, params?.arguments ?? {});
     if (error) { send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: String(error) }], isError: true } }); return; }
     const content = [];
-    if (inbox.length) content.push({ type: 'text', text: 'Mensajes nuevos del usuario en Tiza: ' + JSON.stringify(inbox.splice(0, inbox.length)) });
+    if (inbox.length && !bridged()) content.push({ type: 'text', text: 'Mensajes nuevos del usuario en Tiza: ' + JSON.stringify(inbox.splice(0, inbox.length)) });
     if (result?.image) content.push({ type: 'image', data: result.image, mimeType: 'image/jpeg' });
     const rest = result?.image ? { ...result, image: undefined } : result;
     content.push({ type: 'text', text: typeof rest === 'string' ? rest : JSON.stringify(rest) });
@@ -367,7 +425,7 @@ let registered = '';
 function register() {
   if (!linked || !port) return;
   // `linked`: Tiza ignora las sesiones anotadas por puentes viejos, que se anotaban con solo abrirse
-  const info = { name: NAME, role: ROLE, linked: true, color: COLOR || undefined, port, token: TOKEN, pid: process.pid, ...(ROLE === 'chat' ? {} : detectModel()) };
+  const info = { name: NAME, role: ROLE, linked: true, chat: bridged() || undefined, color: COLOR || undefined, port, token: TOKEN, pid: process.pid, ppid: process.ppid, ...(ROLE === 'chat' ? {} : detectModel()) };
   const key = JSON.stringify(info);
   if (key === registered) return;
   registered = key;
@@ -377,6 +435,7 @@ function register() {
 function link() { lastUse = Date.now(); if (!linked) { linked = true; register(); } }
 function unlink() {
   linked = false;
+  chatPoll?.writeHead(410); chatPoll?.end(); chatPoll = null;
   registered = '';
   try { rmSync(file, { force: true }); } catch { /* ya no está */ }
 }
@@ -385,8 +444,9 @@ server.listen(0, '127.0.0.1', () => {
   port = server.address().port;
   if (ROLE === 'chat') link(); else register(); // register: por si la primera herramienta llegó antes que el puerto
   // cada 10 s: si el usuario cambió de modelo en su sesión (/model), Tiza se entera; y si nadie la usa, se va
+  // (con el chat puenteado no: hacer un ejercicio en el tablero lleva más de 10 min y el botón tiene que seguir ahí)
   if (ROLE !== 'chat') setInterval(() => {
-    if (linked && !waiting.size && !inboxWaiter && Date.now() - lastUse > IDLE_MS) unlink();
+    if (linked && !waiting.size && !inboxWaiter && !bridged() && Date.now() - lastUse > IDLE_MS) unlink();
     else register();
   }, Math.min(10000, IDLE_MS)).unref();
   log(`${NAME} escuchando en 127.0.0.1:${port}`);

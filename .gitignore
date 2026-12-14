@@ -5,3 +5,7 @@ web/public/tiza.wasm
 src-tauri/gen/
 *.tiza
 .env*
+
+# los escribe Claude Code al cargar el mod en desarrollo
+claude-code/tiza/.claude-plugin/types/
+claude-code/tiza/tsconfig.json

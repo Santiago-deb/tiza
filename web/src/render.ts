@@ -420,6 +420,19 @@ export function imageFor(b: Board, asset: string | undefined): ImageBitmap | nul
   return null;
 }
 
+let titles = true; // el minimapa va sin títulos de marcos
+
+/** Recorta con «…» lo que no entra en `w` (con la fuente ya puesta en `ctx`). */
+function fit(ctx: CanvasRenderingContext2D, text: string, w: number): string {
+  if (ctx.measureText(text).width <= w) return text;
+  let lo = 0, hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (ctx.measureText(text.slice(0, mid) + '…').width <= w) lo = mid; else hi = mid - 1;
+  }
+  return lo ? text.slice(0, lo).trimEnd() + '…' : '';
+}
+
 // --- elementos -----------------------------------------------------------
 
 const ICON_COMMENT = new Path2D('M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z');
@@ -485,12 +498,15 @@ export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom
       ctx.strokeStyle = 'rgba(0,0,0,0.12)';
       ctx.lineWidth = 1 / zoom;
       ctx.strokeRect(e.x, e.y, e.w, e.h);
+      // el título mide siempre 13 px en pantalla: se recorta al ancho del marco, y si el marco es muy chico no va
+      // (si no, de lejos y en el minimapa los títulos se encimaban)
+      if (!titles || e.w * zoom < 34) break;
       const size = 13 / zoom;
       ctx.font = `500 ${size}px ${FONT_FALLBACK}`;
       ctx.fillStyle = paperDark ? '#b8b8bd' : '#5a5a5a';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(e.text || 'Marco', e.x, e.y - 5 / zoom);
+      ctx.fillText(fit(ctx, e.text || 'Marco', e.w), e.x, e.y - 5 / zoom);
       break;
     }
     case 'image': {
@@ -531,12 +547,14 @@ export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom
 }
 
 /** Dibuja todos los elementos visibles en `view` (null = todos). `bg`: el fondo sobre el que se dibuja. */
-export function drawBoard(ctx: CanvasRenderingContext2D, b: Board, view: Rect | null, zoom: number, els: El[] = b.all(), bg = app.bg) {
+export function drawBoard(ctx: CanvasRenderingContext2D, b: Board, view: Rect | null, zoom: number, els: El[] = b.all(), bg = app.bg, frameTitles = true) {
   setPaper(b, bg);
+  titles = frameTitles;
   for (const e of els) {
     if (view && !intersects(view, inflate(bounds(b, e), e.type === 'comment' ? 40 / zoom : (e.strokeWidth ?? 2) + 20))) continue;
     drawElement(ctx, b, e, zoom);
   }
+  titles = true;
 }
 
 function inflate(r: Rect, d: number): Rect {

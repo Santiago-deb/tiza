@@ -18,6 +18,11 @@ Registro vivo para retomar. Plan completo: fases 0 a 6.
   y trazos negros se dibujan claros solo en pantalla (`inkOn` en `render.ts`); sobre notas, marcos y formas claras siguen negros.
   PDF, PNG y lo que ve el agente salen en claro. La captura del README ya no está retocada.
 - Corregido: al abrir Tiza el foco quedaba en el chat cerrado y los atajos no andaban hasta el primer clic.
+- Chat con la sesión de Claude Code que se conectó: botón marrón debajo de ✦, cuadro propio, ida y vuelta en vivo con la
+  terminal (mod nuevo `claude-code/tiza`, puente 0.4.0). Probado con Claude real en una terminal virtual: ida y vuelta, texto en
+  vivo, Detener, mensaje a mitad de respuesta, lo escrito en la terminal, preguntas con opciones, /clear y desconexión.
+  Limitación: permisos y preguntas con opciones se contestan en la terminal.
+- Títulos de marcos: se recortan al ancho del marco y el minimapa no los muestra (se encimaban).
 - Detectado, sin corregir: los conectores en codo unidos a un rombo u óvalo pueden arrancar separados de la forma.
 
 ## 2026-12-13 — Fase 4: asistente y puente MCP

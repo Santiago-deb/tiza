@@ -1,0 +1,11 @@
+{
+  "name": "tiza",
+  "owner": { "name": "Santiago-deb" },
+  "plugins": [
+    {
+      "name": "tiza",
+      "source": "./claude-code/tiza",
+      "description": "Chat entre Tiza y tu sesión de Claude Code: lo que escribís en la pizarra llega a la sesión y la respuesta vuelve en vivo"
+    }
+  ]
+}

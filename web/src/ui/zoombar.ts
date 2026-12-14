@@ -76,7 +76,7 @@ function drawMini() {
   mctx.fillStyle = app.bg;
   mctx.fillRect(0, 0, W, H);
   mctx.setTransform(dpr * s, 0, 0, dpr * s, ox * dpr, oy * dpr);
-  drawBoard(mctx, app.board, null, s);
+  drawBoard(mctx, app.board, null, s, undefined, undefined, false);
   mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   mctx.save();
   mctx.beginPath();

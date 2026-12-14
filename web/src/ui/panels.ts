@@ -49,6 +49,8 @@ export async function openAIPanel(_anchor?: HTMLElement) {
     h('p', {}, info.claude ? 'Listo: lo que escribas en el cuadro de abajo lo responde Claude Code (usa tu cuenta).' : 'Instalá Claude Code (comando claude) para chatear desde Tiza.'),
     h('h4', {}, 'Claude Code en tu terminal'),
     code(`claude mcp add tiza -s user -- node "${bridge}" --name "Claude Code"`),
+    h('p', {}, 'Para chatear con esa sesión desde Tiza, instalá también el mod (dentro de Claude Code) y pedile «conectate a Tiza»: aparece su botón debajo de ✦.'),
+    code('/plugin install tiza --marketplace Santiago-deb/tiza'),
     h('h4', {}, 'Codex'),
     code(`codex mcp add tiza -- node "${bridge}" --name Codex`),
     h('p.muted', {}, 'Con Tiza abierta, pedile al asistente que mire el tablero. Cualquier otro cliente MCP sirve igual: el nombre después de --name es el que lleva su cursor.'),
