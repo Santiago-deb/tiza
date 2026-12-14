@@ -26,13 +26,35 @@ export function dialog(title: string, body: HTMLElement, wide = false): () => vo
 
 // --- puente de IA ---
 
-export function openAIPanel(anchor: HTMLElement) {
-  togglePopover(anchor, () => h('div.panel-content.ai-panel', {},
-    h('h3', {}, icon('sparkles', 18), ' Asistentes de IA'),
-    h('p', {}, 'Tiza no trae una IA adentro: se conecta a la que ya usás. Con el puente MCP, Claude Code, Codex u otros pueden leer este tablero, crear notas, formas y diagramas, y ordenar lo que hay.'),
-    h('div.step', {}, h('b', {}, 'Estado: '), 'el puente MCP (tiza-mcp) es la fase 4 del plan; esta pantalla te va a dar el comando para conectarlo.'),
-    h('p.muted', {}, 'Mientras tanto: Tablero → Exportar → Markdown te da un texto para pegarle a cualquier IA.'),
-  ), 'right');
+export async function openAIPanel(_anchor?: HTMLElement) {
+  const { presences } = await import('../agent');
+  const { isTauri } = await import('../storage');
+  let info = { claude: false, codex: false, node: false, bridge: '' };
+  if (isTauri) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    try { info = await invoke('agent_available'); } catch { /* sin datos */ }
+  }
+  const bridge = info.bridge || '<carpeta de datos de Tiza>/tiza-mcp.mjs';
+  const code = (text: string) => {
+    const pre = h('pre.code', {}, text);
+    const copy = h('button.btn', {}, icon('copy', 14), ' Copiar');
+    copy.addEventListener('click', () => { navigator.clipboard.writeText(text); toast('Copiado'); });
+    return h('div.code-row', {}, pre, copy);
+  };
+  const connected = [...presences.values()];
+  const body = h('div.ai-panel', {},
+    h('p', {}, 'Tiza no trae una IA adentro: se conecta a la que ya usás por el puente MCP. El asistente aparece como un cursor con su nombre, te sigue, mira lo que hacés y puede leer, dibujar, señalar y usar el historial del tablero. Todo lo que hace se deshace con Ctrl+Z.'),
+    h('div.step', {}, h('b', {}, 'Conectados ahora: '), connected.length ? connected.map((p) => p.name).join(', ') : 'ninguno'),
+    h('h4', {}, 'Desde el botón ✦ de la barra'),
+    h('p', {}, info.claude ? 'Listo: lo que escribas en el cuadro de abajo lo responde Claude Code (usa tu cuenta).' : 'Instalá Claude Code (comando claude) para chatear desde Tiza.'),
+    h('h4', {}, 'Claude Code en tu terminal'),
+    code(`claude mcp add tiza -s user -- node "${bridge}" --name Claude`),
+    h('h4', {}, 'Codex'),
+    code(`codex mcp add tiza -- node "${bridge}" --name Codex`),
+    h('p.muted', {}, 'Con Tiza abierta, pedile al asistente que mire el tablero. Cualquier otro cliente MCP sirve igual: el nombre después de --name es el que lleva su cursor.'),
+    info.node || !isTauri ? '' : h('p.muted', {}, 'Falta Node.js: el puente lo necesita.'),
+  );
+  dialog('Conectar herramientas de IA', body);
 }
 
 // --- stickers y emojis ---

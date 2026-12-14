@@ -30,6 +30,8 @@ let guides: [number, number, number, number][] = [];
 let spaceDown = false;
 let lastPointer = { x: 0, y: 0, wx: 0, wy: 0 };
 const laser: { x: number; y: number; t: number }[] = [];
+let pointerInside = false;
+const DRAW_CURSOR = new Set(['pen', 'highlighter', 'smart', 'eraser', 'precision']);
 
 export function setSpace(down: boolean) {
   spaceDown = down;
@@ -45,7 +47,7 @@ function cursorFor(): string {
     case 'hand': return 'grab';
     case 'select': return 'default';
     case 'text': return 'text';
-    case 'eraser': case 'precision': return 'none'; // solo el círculo de la goma
+    case 'eraser': case 'precision': case 'pen': case 'highlighter': case 'smart': return 'none'; // el lienzo dibuja el cursor
     default: return 'crosshair';
   }
 }
@@ -215,14 +217,7 @@ export function render() {
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  if (app.tool === 'eraser' || app.tool === 'precision') {
-    const r = app.tool === 'eraser' ? 10 : 6;
-    ctx.strokeStyle = '#555';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(lastPointer.x, lastPointer.y, r, 0, Math.PI * 2);
-    ctx.stroke();
-  }
+  drawToolCursor();
   drawLaser();
   // capas efímeras (reacciones, etc.): se quitan solas cuando devuelven false
   app.overlays = app.overlays.filter((o) => o.draw(ctx));
@@ -300,6 +295,62 @@ function drawSelectionChrome() {
   }
 }
 
+// --- cursores de las herramientas de trazo -----------------------------
+// Lápiz y resaltador: un círculo del tamaño real del trazo (crece con el grosor y el zoom), del color elegido.
+// Goma: círculo; mientras se aprieta deja una estela gris que se desvanece.
+const eraseTrail: { x: number; y: number; t: number }[] = [];
+const TRAIL_LIFE = 260;
+
+function drawToolCursor() {
+  if (!pointerInside) return;
+  const { x, y } = lastPointer;
+  if (app.tool === 'eraser' || app.tool === 'precision') {
+    const r = app.tool === 'eraser' ? 10 : 6;
+    const now = performance.now();
+    while (eraseTrail.length && now - eraseTrail[0].t > TRAIL_LIFE) eraseTrail.shift();
+    if (eraseTrail.length > 1) {
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let i = 1; i < eraseTrail.length; i++) {
+        const a = eraseTrail[i - 1], b = eraseTrail[i];
+        const k = 1 - (now - b.t) / TRAIL_LIFE;
+        ctx.strokeStyle = `rgba(120,120,128,${0.35 * k})`;
+        ctx.lineWidth = r * 2 * (0.4 + 0.6 * k);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      app.redraw();
+    }
+    ctx.fillStyle = drag?.kind === 'erase' ? 'rgba(120,120,128,0.25)' : 'rgba(255,255,255,0.6)';
+    ctx.strokeStyle = '#555';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    return;
+  }
+  if (app.tool === 'pen' || app.tool === 'highlighter' || app.tool === 'smart') {
+    const hl = app.tool === 'highlighter';
+    const color = hl ? app.highlighter.color : app.pen.color;
+    const r = Math.max(2, ((hl ? app.highlighter.width : app.pen.width) * app.cam.zoom) / 2);
+    ctx.save();
+    ctx.globalAlpha = hl ? 0.45 : 1;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    if (hl) ctx.rect(x - r, y - r, r * 2, r * 2); else ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    // borde fino para que se vea sobre cualquier fondo
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 function drawLaser() {
   const now = performance.now();
   const life = app.settings.laserLonger ? 2500 : 900;
@@ -320,6 +371,7 @@ function drawLaser() {
 }
 
 app.on('render', render);
+canvas.addEventListener('pointerleave', () => { pointerInside = false; app.redraw(); });
 
 // --- búsqueda de elementos bajo el puntero ------------------------------
 
@@ -628,6 +680,8 @@ canvas.addEventListener('pointermove', (ev) => {
   const dxs = ev.clientX - lastPointer.x, dys = ev.clientY - lastPointer.y;
   lastPointer = { x: ev.clientX, y: ev.clientY, wx, wy };
   app.emit('pointermove');
+  pointerInside = true;
+  if (DRAW_CURSOR.has(app.tool)) app.redraw();
   if (!drag) {
     const h = app.tool === 'select' || app.tool === 'line' ? hitTest(wx, wy, { skipFrames: true })?.id ?? null : null;
     if (h !== hover) { hover = h; app.redraw(); }
@@ -717,7 +771,7 @@ canvas.addEventListener('pointermove', (ev) => {
       app.redraw();
       break;
     }
-    case 'erase': eraseAt(wx, wy); app.redraw(); break;
+    case 'erase': eraseAt(wx, wy); eraseTrail.push({ x: ev.clientX, y: ev.clientY, t: performance.now() }); app.redraw(); break;
     case 'lasso': drag.pts.push(wx, wy); app.redraw(); break;
     case 'laser': laser.push({ x: ev.clientX, y: ev.clientY, t: performance.now() }); app.redraw(); break;
   }

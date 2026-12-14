@@ -2,6 +2,25 @@
 
 Registro vivo para retomar. Plan completo: fases 0 a 6.
 
+## 2026-12-13 — Fase 4: asistente y puente MCP
+
+**Hecho**
+- Ajustes pedidos: mano con V/1 repetido, P/E/R/O/L/N/F eligen y pliegan su menú, Shift al dibujar = rectas encadenables,
+  ícono relleno en la herramienta activa, minimapa que sigue al zoom, notas que no cortan palabras.
+- Cursores de trazo: lápiz y resaltador muestran un círculo/cuadrado del tamaño real del trazo y su color; la goma, su círculo
+  y una estela gris que se desvanece mientras se aprieta.
+- Botón ✦ de vuelta: blanco; al apretarlo se pone amarillo, un brillo sube desde el cuadro de chat y se desvanece (copiado del
+  video de Miro, ~1,5 s) y aparece el cuadro abajo al centro.
+- Puente MCP `mcp/tiza-mcp.mjs` + `agent.ts` + `agent.rs` (ver ARQUITECTURA). Probado: 13 herramientas por JSON-RPC
+  (`web/tests/mcp.mjs`) y Claude Code real dibujando un diagrama de 3 pasos y señalando un marco fuera de vista (US$ 0,09).
+- Registrado en Claude Code del usuario: `claude mcp add tiza -s user …`.
+
+**Pendiente**
+- Video de Miro con las herramientas de trazo: no se encontró en disco (solo el del botón). Los cursores se hicieron según la
+  descripción; ajustar cuando esté el video.
+- Codex: el puente ya lo soporta (`--name Codex`); falta el selector en el cuadro de chat cuando `codex` esté instalado.
+- Online: hoy el puente es local; para la web hará falta un relé (fase 5).
+
 ## 2026-12-11 — Fases 0, 1 y 2 (primera tanda)
 
 **Hecho**
@@ -20,6 +39,5 @@ Registro vivo para retomar. Plan completo: fases 0 a 6.
 
 **Falta / próximo**
 - Fase 3: Google Drive (crear cliente OAuth de escritorio en Google Cloud — se hace con Santi por el navegador).
-- Fase 4: `tiza-mcp`.
 - Fase 5: salas + web.app.
 - Fase 6: formatos avanzados.

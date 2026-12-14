@@ -9,6 +9,7 @@ import { mountContextBar } from './ui/contextbar';
 import { mountToolbar } from './ui/toolbar';
 import { mountTopbar } from './ui/topbar';
 import { mountZoombar } from './ui/zoombar';
+import { mountAssistant } from './ui/assistant';
 
 const root = document.getElementById('app')!;
 const editorLayer = document.createElement('div');
@@ -18,6 +19,7 @@ mountTopbar(root);
 mountToolbar(root);
 mountContextBar(root);
 mountZoombar(root);
+mountAssistant(root);
 
 function applyTheme() {
   document.body.classList.toggle('dark', app.settings.dark);

@@ -1,3 +1,4 @@
+mod agent;
 mod storage;
 
 use storage::{BoardSummary, Snapshot, Store};
@@ -90,7 +91,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
+            if let Err(e) = agent::install_bridge(&dir) {
+                eprintln!("no se pudo copiar el puente MCP: {e}");
+            }
             app.manage(Store::new(dir));
+            app.manage(agent::Asks::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -101,7 +106,11 @@ pub fn run() {
             board_history,
             load_snapshot,
             write_file,
-            read_file
+            read_file,
+            agent::list_agents,
+            agent::agent_available,
+            agent::agent_ask,
+            agent::agent_stop
         ])
         .run(tauri::generate_context!())
         .expect("no se pudo iniciar Tiza");

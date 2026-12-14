@@ -40,6 +40,31 @@ se fusionan sin conflictos (`tiza_core::board::merge`): es la base de la copia e
 - `textedit.ts` edición en el lugar (contenteditable escalado con la cámara).
 - `ui/` barras y paneles; `keys.ts` atajos; `io.ts` exportar/pegar; `templates.ts` formatos.
 
+## Asistentes y puente MCP
+
+```
+Claude Code / Codex ──stdio (MCP)──▶ tiza-mcp.mjs ◀──HTTP 127.0.0.1 (long-poll)── Tiza (interfaz)
+                                        │
+                                        └─ agentes/<pid>.json  {name, port, token}
+```
+
+- `mcp/tiza-mcp.mjs`: un proceso por agente (`--name` = nombre del cursor). Habla MCP por stdio y abre un servidor HTTP en
+  127.0.0.1 en un puerto libre, con un token aleatorio. Se anota en `<datos>/agentes/<pid>.json` (permisos 600) y lo borra al salir.
+  El servidor solo acepta pedidos con ese token y responde CORS solo a los orígenes de Tauri y del modo desarrollo.
+- La app copia el puente a la carpeta de datos al arrancar (`include_str!` en `src-tauri/src/agent.rs`), así no depende del repo.
+- `list_agents` (Rust) lista la carpeta y borra los registros de procesos muertos; la interfaz (`web/src/agent.ts`) revisa cada 2 s,
+  se conecta a cada agente nuevo y ejecuta sus pedidos sobre el tablero abierto.
+- Cada llamada del agente es UNA entrada de deshacer, y no cuenta como actividad del usuario.
+- El cursor del agente sigue al puntero del usuario cuando no trabaja; cuando crea o edita, viaja hasta el lugar antes de hacerlo
+  (los trazos los recorre). Un cursor por nombre: si se reconecta, es el mismo.
+- Chat (botón ✦, `web/src/ui/assistant.ts`): `agent_ask` lanza `claude -p` con el puente como único servidor MCP
+  (`--strict-mcp-config --tools "" --allowedTools mcp__tiza`): solo puede tocar el tablero. La salida `stream-json` llega como
+  eventos `agent-stream`; la sesión se guarda por tablero y se retoma con `--resume`. Usa la cuenta de Claude Code del usuario.
+
+Herramientas: `board_overview`, `list_elements`, `get_elements`, `find`, `screenshot` (PNG para que el agente vea dibujos),
+`create` (notas, textos, formas, conectores con `#índice`, trazos, marcos, emojis), `update`, `delete`, `point_at` (resalta y
+ofrece "Ir"), `select`, `history` (undo, redo, list, restore), `user_activity`, `say`.
+
 ## Pruebas
 
 - `cargo test --workspace`: núcleo (fusión, archivo, reconocimiento) y almacenamiento.

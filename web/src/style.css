@@ -294,3 +294,59 @@ body.reduce-motion .sidebar { transition: none; }
 .present-bar { left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 4px 8px; }
 body.presenting .topbar-left, body.presenting .topbar-right, body.presenting .toolbar-left, body.presenting .zoombar, body.presenting .minimap, body.presenting .context-bar { display: none !important; }
 .fatal { position: fixed; inset: 40px; background: #fff; padding: 20px; z-index: 9999; white-space: pre-wrap; }
+
+/* ---------- Asistente (botón ✦ y cuadro de chat, como el de Miro) ---------- */
+.ai-btn { width: 48px; height: 48px; border-radius: 12px; background: var(--panel); display: grid; place-items: center; box-shadow: var(--shadow); color: var(--text); transition: background-color .18s ease, transform .12s ease; }
+.ai-btn svg { fill: currentColor; }
+.ai-btn:hover { background: var(--hover); }
+.ai-btn:active { transform: scale(.94); }
+.ai-btn.on { background: #ffd02f; color: #1a1a1a; box-shadow: 0 0 0 4px var(--panel), var(--shadow); }
+.ai-btn.on:hover { background: #ffd84f; }
+
+/* brillo que sube desde el cuadro al abrir y se desvanece (~1,4 s) */
+.ai-glow { position: fixed; left: 50%; bottom: 66px; width: 680px; height: 210px; transform: translateX(-50%); pointer-events: none; z-index: 40; opacity: 0; }
+.ai-glow::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 50% 100% at 50% 100%, rgba(255, 208, 47, .55), rgba(255, 214, 80, .28) 45%, rgba(255, 224, 120, 0) 75%); filter: blur(6px); }
+.ai-glow i { position: absolute; left: 50%; bottom: 0; width: 100%; height: 100%; border-radius: 50% 50% 0 0 / 100% 100% 0 0; border: 1.5px solid rgba(255, 200, 40, .35); border-bottom: 0; transform: translateX(-50%) scale(.4); opacity: 0; }
+.ai-glow.play { animation: ai-glow 1.6s cubic-bezier(.2, .7, .3, 1) both; }
+.ai-glow.play::before { animation: ai-glow-rise 1.6s cubic-bezier(.2, .7, .3, 1) both; transform-origin: 50% 100%; }
+.ai-glow.play i { animation: ai-ring 1.3s cubic-bezier(.15, .6, .3, 1) both; }
+.ai-glow.play i:nth-child(2) { animation-delay: .14s; }
+.ai-glow.play i:nth-child(3) { animation-delay: .28s; }
+@keyframes ai-glow { 0% { opacity: 0; } 15% { opacity: 1; } 55% { opacity: .7; } 100% { opacity: 0; } }
+@keyframes ai-glow-rise { 0% { transform: scale(.55, .35); } 30% { transform: scale(1, 1); } 100% { transform: scale(1.08, 1.12); } }
+@keyframes ai-ring { 0% { opacity: 0; transform: translateX(-50%) scale(.35); } 25% { opacity: .9; } 100% { opacity: 0; transform: translateX(-50%) scale(1.15); } }
+body.reduce-motion .ai-glow { display: none; }
+
+.assistant { position: fixed; left: 50%; bottom: 18px; width: min(620px, calc(100vw - 180px)); transform: translate(-50%, 24px); opacity: 0; pointer-events: none; z-index: 45; display: flex; flex-direction: column; gap: 8px; transition: transform .32s cubic-bezier(.2, .8, .3, 1), opacity .22s ease; }
+.assistant.open { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+.assistant-head { display: none; justify-content: flex-end; }
+.assistant.has-log .assistant-head { display: flex; }
+.assistant-close { background: var(--panel); box-shadow: var(--shadow); border-radius: 50%; width: 28px; height: 28px; }
+.assistant-log { display: none; max-height: 42vh; overflow-y: auto; background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); padding: 12px; flex-direction: column; gap: 10px; }
+.assistant.has-log .assistant-log { display: flex; }
+.msg { max-width: 88%; font-size: 14px; line-height: 1.45; }
+.msg-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.msg-text ::selection, .msg-text::selection { background: #b9c8ff; }
+.msg.user { align-self: flex-end; background: var(--active); padding: 8px 12px; border-radius: 12px 12px 4px 12px; }
+.msg.agent { align-self: flex-start; }
+.msg.info { align-self: stretch; max-width: none; color: var(--muted); font-size: 13px; background: var(--hover); padding: 8px 10px; border-radius: 8px; }
+.msg-name { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; margin-bottom: 2px; }
+.agent-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.msg-status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.spinner { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: #d97757; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.assistant-box { display: flex; align-items: flex-end; gap: 8px; background: var(--panel); border-radius: 16px; box-shadow: 0 0 0 1px var(--line), 0 8px 28px rgba(0, 0, 0, .14); padding: 8px 8px 8px 10px; }
+.assistant.running .assistant-box { box-shadow: 0 0 0 1.5px #ffd02f, 0 8px 28px rgba(0, 0, 0, .14); }
+.assistant-chip { display: flex; align-items: center; gap: 6px; padding: 0 10px; height: 34px; border-radius: 10px; background: var(--hover); font-size: 13px; font-weight: 600; flex: none; }
+.assistant-input { flex: 1; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px; line-height: 20px; padding: 7px 2px; max-height: 160px; }
+.assistant-send { width: 34px; height: 34px; border-radius: 10px; background: #1a1a1a; color: #fff; display: grid; place-items: center; flex: none; }
+body.dark .assistant-send { background: #ececf0; color: #1a1a1a; }
+.assistant-send:hover { filter: brightness(1.2); }
+.assistant-reset { width: 34px; height: 34px; }
+.agent-toast { display: flex; align-items: center; gap: 10px; pointer-events: auto; bottom: 110px; }
+.agent-toast .btn { background: #fff; color: #1a1a1a; padding: 4px 12px; border-radius: 6px; font-weight: 600; }
+.ai-panel { max-width: 560px; display: flex; flex-direction: column; gap: 8px; }
+.ai-panel h4 { margin: 10px 0 0; font-size: 13px; }
+.code-row { display: flex; gap: 8px; align-items: stretch; }
+.code-row pre.code { flex: 1; margin: 0; background: var(--hover); border-radius: 8px; padding: 8px 10px; font-size: 12px; white-space: pre-wrap; word-break: break-all; user-select: text; -webkit-user-select: text; }
+.code-row pre.code::selection { background: #b9c8ff; }
