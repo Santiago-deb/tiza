@@ -11,7 +11,7 @@ import { canvas } from './canvas';
 import { storage, isTauri } from './storage';
 import { toast, h } from './ui/dom';
 
-export interface AgentInfo { name: string; role?: 'chat' | 'session'; color?: string; port: number; token: string; pid: number; model?: string; effort?: string; session?: string }
+export interface AgentInfo { name: string; role?: 'chat' | 'session'; linked?: boolean; color?: string; port: number; token: string; pid: number; model?: string; effort?: string; session?: string }
 
 interface Presence {
   key: string;
@@ -25,7 +25,8 @@ interface Presence {
   seen: number;
 }
 
-const COLORS: Record<string, string> = { claude: '#d97757', codex: '#10a37f', gemini: '#4285f4' };
+// la primera que coincide gana: "Claude Code" (tu sesión) va más oscuro que "Claude" (el chat)
+const COLORS: Record<string, string> = { 'claude code': '#7f3419', claude: '#d97757', codex: '#10a37f', gemini: '#4285f4' };
 const PALETTE = ['#7b61ff', '#e5484d', '#12a594', '#f76b15', '#3e63dd', '#d6409f'];
 
 export function agentColor(name: string, given?: string) {
@@ -147,12 +148,8 @@ app.on('render', () => {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   drawPulses(ctx, now);
   let moving = false;
+  placeFollowers(ctx);
   for (const p of presences.values()) {
-    if (Date.now() > p.busyUntil) {
-      // observando: sigue al usuario a una distancia prudente
-      const [wx, wy] = app.toWorld(userPointer[0] + 46, userPointer[1] + 40);
-      p.tx = wx; p.ty = wy;
-    }
     const k = 1 - Math.pow(Date.now() > p.busyUntil ? 0.9 : 0.8, dt / 16);
     p.x += (p.tx - p.x) * k;
     p.y += (p.ty - p.y) * k;
@@ -162,6 +159,40 @@ app.on('render', () => {
   ctx.restore();
   if (moving || pulses.length || [...presences.values()].some((p) => p.bubbleUntil > Date.now())) app.redraw();
 });
+
+const LABEL_FONT = '600 12px system-ui, "Noto Sans", sans-serif';
+const BUBBLE_FONT = '13px system-ui, "Noto Sans", sans-serif';
+const bubbleLines = (ctx: CanvasRenderingContext2D, p: Presence) =>
+  p.bubble && p.bubbleUntil > Date.now() ? wrapText(ctx, p.bubble, 260).slice(0, 6) : [];
+
+/** Lugar que ocupa un cursor (flecha, nombre y globo) medido desde su punta, en píxeles de pantalla. */
+function cursorSize(ctx: CanvasRenderingContext2D, p: Presence) {
+  ctx.font = LABEL_FONT;
+  let w = 12 + ctx.measureText(p.name).width + 16, hgt = 42;
+  ctx.font = BUBBLE_FONT;
+  const lines = bubbleLines(ctx, p);
+  if (lines.length) {
+    w = Math.max(w, 12 + Math.max(...lines.map((l) => ctx.measureText(l).width)) + 20);
+    hgt = 46 + lines.length * 18 + 14;
+  }
+  return { w, h: hgt };
+}
+
+/** Los que observan siguen al usuario a una distancia prudente, en fila hacia abajo para no taparse entre sí ni a los que trabajan. */
+function placeFollowers(ctx: CanvasRenderingContext2D) {
+  const all = [...presences.values()].map((p) => ({ p, busy: Date.now() <= p.busyUntil, ...cursorSize(ctx, p) }));
+  const taken = all.filter((a) => a.busy).map((a) => { const [x, y] = app.toScreen(a.p.tx, a.p.ty); return { x, y, w: a.w, h: a.h }; });
+  for (const a of all) {
+    if (a.busy) continue;
+    const x = userPointer[0] + 46;
+    let y = userPointer[1] + 40;
+    for (const t of taken.sort((m, n) => m.y - n.y)) {
+      if (x < t.x + t.w && t.x < x + a.w && y < t.y + t.h + 8 && t.y < y + a.h + 8) y = t.y + t.h + 8;
+    }
+    taken.push({ x, y, w: a.w, h: a.h });
+    [a.p.tx, a.p.ty] = app.toWorld(x, y);
+  }
+}
 
 function drawCursor(ctx: CanvasRenderingContext2D, p: Presence) {
   const [sx, sy] = app.toScreen(p.x, p.y);
@@ -183,8 +214,7 @@ function drawCursor(ctx: CanvasRenderingContext2D, p: Presence) {
   ctx.stroke();
   // etiqueta con el nombre (y el mensaje, si hay)
   ctx.textAlign = 'left';
-  ctx.font = '600 12px system-ui, "Noto Sans", sans-serif';
-  const showBubble = p.bubbleUntil > Date.now() && p.bubble;
+  ctx.font = LABEL_FONT;
   const label = p.name;
   const lw = ctx.measureText(label).width + 16;
   roundRect(ctx, 12, 20, lw, 22, 11);
@@ -193,9 +223,9 @@ function drawCursor(ctx: CanvasRenderingContext2D, p: Presence) {
   ctx.fillStyle = '#fff';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, 20, 31.5);
-  if (showBubble) {
-    ctx.font = '13px system-ui, "Noto Sans", sans-serif';
-    const lines = wrapText(ctx, p.bubble, 260).slice(0, 6);
+  ctx.font = BUBBLE_FONT;
+  const lines = bubbleLines(ctx, p);
+  if (lines.length) {
     const bw = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 20;
     const bh = lines.length * 18 + 14;
     roundRect(ctx, 12, 46, bw, bh, 10);
@@ -601,7 +631,8 @@ export function startAgents() {
   const tick = async () => {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
-      const list = await invoke<AgentInfo[]>('list_agents');
+      // una sesión abierta no alcanza: solo las que se vincularon porque se lo pediste
+      const list = (await invoke<AgentInfo[]>('list_agents')).filter((a) => a.role === 'chat' || a.linked);
       const alive = new Set(list.map((a) => `${a.pid}`));
       for (const a of list) {
         const prev = sessions.get(`${a.pid}`);
@@ -621,4 +652,4 @@ export function startAgents() {
 
 
 // para pruebas desde la consola / el navegador de prueba
-(window as unknown as { tizaAgents: unknown }).tizaAgents = { connect, presences };
+(window as unknown as { tizaAgents: unknown }).tizaAgents = { connect, presences, presenceFor };

@@ -14,10 +14,14 @@ export default async function (t) {
   console.log('init', JSON.stringify((await rpc('initialize', { protocolVersion: '2025-06-18' })).result.serverInfo));
   console.log('tools', (await rpc('tools/list', {})).result.tools.map((x) => x.name).join(','));
   await new Promise((r) => setTimeout(r, 300));
+  const regs = () => { try { return readdirSync(DIR + '/agentes'); } catch { return []; } };
+  console.log('sin usarla no se anota', regs().length === 0);
+  const first = call('board_overview', {}); // la primera herramienta la vincula
+  await new Promise((r) => setTimeout(r, 300));
   const reg = JSON.parse(readFileSync(DIR + '/agentes/' + readdirSync(DIR + '/agentes')[0]));
   await t.eval(`tizaAgents.connect(${JSON.stringify(reg)})`);
   await t.mouse('mouseMoved', 700, 400);
-  console.log('overview', (await call('board_overview', {})).slice(0, 200));
+  console.log('overview', (await first).slice(0, 200));
   const c = await call('create', { elements: [
     { type: 'sticky', x: -300, y: -150, text: 'Ideas' },
     { type: 'shape', shape: 'ellipse', x: 0, y: -120, w: 180, h: 110, text: 'Objetivo', fill: '#c6dcff' },
@@ -37,6 +41,15 @@ export default async function (t) {
   await t.eval(`tiza.setTool('sticky')`);
   console.log('activity', await call('user_activity', {}));
   console.log('elements', await t.eval(`tiza.board.all().length`));
+  // dos cursores siguiendo al usuario: no se tienen que tapar
+  await t.eval(`(tizaAgents.presenceFor({ name: 'Claude Code' }), tizaAgents.presences.forEach((p) => { p.busyUntil = 0; p.bubbleUntil = 0; }), 1)`);
+  await t.mouse('mouseMoved', 500, 300);
+  await new Promise((r) => setTimeout(r, 1500));
+  console.log('cursores', await t.eval(`JSON.stringify([...tizaAgents.presences.values()].map((p) => [p.name, p.color, ...tiza.toScreen(p.x, p.y).map(Math.round)]))`));
+  await t.shot((process.env.SHOTS ?? '/tmp') + '/96-dos-cursores.png');
+  console.log('disconnect', await call('disconnect', {}), regs().length === 0);
+  await call('wait_message', { timeout_s: 1 });
+  console.log('se vuelve a vincular', regs().length === 1);
   ch.stdin.end();
   await new Promise((r) => setTimeout(r, 400));
   console.log('registro borrado', readdirSync(DIR + '/agentes').length === 0);

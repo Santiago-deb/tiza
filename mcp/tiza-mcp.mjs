@@ -6,6 +6,8 @@
 // Cada proceso es UN agente con nombre (--name Claude, --name Codex). Escucha en 127.0.0.1 en un puerto libre
 // y se anota en <datos de Tiza>/agentes/<pid>.json con un token aleatorio. Tiza lee esa carpeta, se conecta,
 // muestra el cursor del agente con su nombre y ejecuta las herramientas sobre el tablero abierto.
+// Una sesión (terminal, Codex…) se anota recién cuando usa una herramienta, o sea cuando el usuario le pidió algo en
+// Tiza: tenerla abierta no alcanza. Se borra con `disconnect`, tras 10 min sin uso o al cerrarse.
 // Sin dependencias: solo Node 18+.
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -175,6 +177,11 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { timeout_s: { type: 'number', description: 'máximo 120, por defecto 90' } } },
   },
   {
+    name: 'disconnect',
+    description: 'Te desvincula de Tiza: tu cursor desaparece del tablero. Usala cuando el usuario pida que te desconectes o te vayas del tablero. Cualquier otra herramienta te vuelve a vincular.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'say',
     description: 'Muestra un mensaje tuyo en el chat del asistente de Tiza y en un globo junto a tu cursor. Respuestas cortas: lo largo va como texto o notas en el tablero.',
     inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
@@ -241,6 +248,7 @@ const server = http.createServer(async (req, res) => {
     try {
       const { text } = JSON.parse(await readBody(req));
       if (typeof text === 'string' && text.trim()) {
+        lastUse = Date.now();
         inbox.push({ text: text.slice(0, 20000), at: new Date().toLocaleTimeString() });
         if (inboxWaiter) { const w = inboxWaiter; inboxWaiter = null; w(); }
       }
@@ -286,9 +294,10 @@ async function handle(msg) {
     send({ jsonrpc: '2.0', id, result: {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'tiza', version: '0.2.0' },
+      serverInfo: { name: 'tiza', version: '0.3.0' },
       instructions:
-        `Estás conectado a Tiza, la pizarra infinita del usuario, como "${NAME}". El usuario ve tu cursor con tu nombre. ` +
+        `Tiza es la pizarra infinita del usuario. Usá estas herramientas SOLO cuando te pida algo en Tiza o que te conectes: ` +
+        `con la primera que uses, tu cursor aparece en su tablero con el nombre "${NAME}". Si te pide que te vayas, usá disconnect. ` +
         'Empezá con board_overview. Respondé dibujando en el tablero (notas, formas, conectores, trazos) o con texto corto (say). ' +
         'No tapes lo que ya hay: ubicá lo nuevo en un hueco cerca de la vista del usuario. Para ubicar algo usá find y point_at. ' +
         'Para ver dibujos a mano usá screenshot (pocas veces: cada imagen es cara). Todo lo que hacés se puede deshacer con Ctrl+Z. ' +
@@ -301,9 +310,16 @@ async function handle(msg) {
   if (method === 'tools/call') {
     const name = params?.name;
     if (!TOOLS.some((t) => t.name === name)) { send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'herramienta desconocida: ' + name } }); return; }
+    if (name === 'disconnect') {
+      unlink();
+      send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: 'Desvinculado de Tiza.' }] } });
+      return;
+    }
+    link();
     if (name === 'wait_message') {
       const secs = Math.max(1, Math.min(120, Number(params?.arguments?.timeout_s) || 90));
       if (!inbox.length) await new Promise((ok) => { inboxWaiter = ok; setTimeout(() => { if (inboxWaiter === ok) inboxWaiter = null; ok(); }, secs * 1000); });
+      lastUse = Date.now();
       const msgs = inbox.splice(0, inbox.length);
       send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: msgs.length ? JSON.stringify({ user_messages: msgs }) : 'none' }] } });
       return;
@@ -342,25 +358,41 @@ process.stdin.on('data', (chunk) => {
 const dir = join(dataDir(), 'agentes');
 const file = join(dir, `${process.pid}.json`);
 
+const IDLE_MS = Number(process.env.TIZA_IDLE_MS) || 10 * 60 * 1000;
+let port = 0;
+let linked = false;   // ¿anotado en la carpeta (cursor visible en Tiza)?
+let lastUse = 0;      // última herramienta usada
 let registered = '';
-function register(port) {
-  const info = { name: NAME, role: ROLE, color: COLOR || undefined, port, token: TOKEN, pid: process.pid, since: Date.now(), ...(ROLE === 'chat' ? {} : detectModel()) };
-  const key = JSON.stringify({ ...info, since: 0 });
+
+function register() {
+  if (!linked || !port) return;
+  // `linked`: Tiza ignora las sesiones anotadas por puentes viejos, que se anotaban con solo abrirse
+  const info = { name: NAME, role: ROLE, linked: true, color: COLOR || undefined, port, token: TOKEN, pid: process.pid, ...(ROLE === 'chat' ? {} : detectModel()) };
+  const key = JSON.stringify(info);
   if (key === registered) return;
   registered = key;
-  writeFileSync(file, JSON.stringify(info), { mode: 0o600 });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(file, JSON.stringify({ ...info, since: Date.now() }), { mode: 0o600 });
+}
+function link() { lastUse = Date.now(); if (!linked) { linked = true; register(); } }
+function unlink() {
+  linked = false;
+  registered = '';
+  try { rmSync(file, { force: true }); } catch { /* ya no está */ }
 }
 
 server.listen(0, '127.0.0.1', () => {
-  const { port } = server.address();
-  mkdirSync(dir, { recursive: true });
-  register(port);
-  // si el usuario cambia de modelo en su sesión (/model), Tiza se entera
-  if (ROLE !== 'chat') setInterval(() => register(port), 10000).unref();
+  port = server.address().port;
+  if (ROLE === 'chat') link(); else register(); // register: por si la primera herramienta llegó antes que el puerto
+  // cada 10 s: si el usuario cambió de modelo en su sesión (/model), Tiza se entera; y si nadie la usa, se va
+  if (ROLE !== 'chat') setInterval(() => {
+    if (linked && !waiting.size && !inboxWaiter && Date.now() - lastUse > IDLE_MS) unlink();
+    else register();
+  }, Math.min(10000, IDLE_MS)).unref();
   log(`${NAME} escuchando en 127.0.0.1:${port}`);
 });
 
-function bye() { try { rmSync(file, { force: true }); } catch { /* ya no está */ } process.exit(0); }
+function bye() { unlink(); process.exit(0); }
 process.stdin.on('end', bye);
 process.on('SIGINT', bye);
 process.on('SIGTERM', bye);

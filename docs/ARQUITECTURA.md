@@ -50,6 +50,8 @@ Claude Code / Codex ──stdio (MCP)──▶ tiza-mcp.mjs ◀──HTTP 127.0.
 
 - `mcp/tiza-mcp.mjs`: un proceso por agente (`--name` = nombre del cursor). Habla MCP por stdio y abre un servidor HTTP en
   127.0.0.1 en un puerto libre, con un token aleatorio. Se anota en `<datos>/agentes/<pid>.json` (permisos 600) y lo borra al salir.
+  Una sesión se anota recién con su primera herramienta (tenerla abierta no alcanza) y se va con `disconnect`, tras 10 min
+  sin uso o al cerrarse; Tiza ignora las anotadas sin `linked: true` (puentes viejos).
   El servidor solo acepta pedidos con ese token y responde CORS solo a los orígenes de Tauri y del modo desarrollo.
 - La app copia el puente a la carpeta de datos al arrancar (`include_str!` en `src-tauri/src/agent.rs`), así no depende del repo.
 - `list_agents` (Rust) lista la carpeta y borra los registros de procesos muertos; la interfaz (`web/src/agent.ts`) revisa cada 2 s,
@@ -73,7 +75,10 @@ Claude Code / Codex ──stdio (MCP)──▶ tiza-mcp.mjs ◀──HTTP 127.0.
 
 Herramientas: `board_overview`, `list_elements`, `get_elements`, `find`, `screenshot` (PNG para que el agente vea dibujos),
 `create` (notas, textos, formas, conectores con `#índice`, trazos, marcos, emojis), `update`, `delete`, `point_at` (resalta y
-ofrece "Ir"), `select`, `history` (undo, redo, list, restore), `user_activity`, `wait_message`, `say`.
+ofrece "Ir"), `select`, `history` (undo, redo, list, restore), `user_activity`, `wait_message`, `disconnect`, `say`.
+
+Cursores: "Claude" (chat) naranja, "Claude Code" (sesión) marrón oscuro. Los que observan siguen al usuario en fila hacia
+abajo (`placeFollowers`), sin taparse entre sí ni a los que están dibujando.
 
 ## Pruebas
 

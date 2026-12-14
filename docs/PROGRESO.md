@@ -2,6 +2,12 @@
 
 Registro vivo para retomar. Plan completo: fases 0 a 6.
 
+## 2026-12-14 — Cursores de agentes
+
+- El cursor de una sesión de Claude Code aparece solo cuando se le pide algo en Tiza (antes: con tener la sesión abierta).
+  Herramienta nueva `disconnect`; también se va tras 10 min sin uso.
+- "Claude Code" en marrón oscuro (#7f3419) para distinguirlo de "Claude" (#d97757); los cursores ya no se superponen.
+
 ## 2026-12-13 — Fase 4: asistente y puente MCP
 
 **Hecho**
