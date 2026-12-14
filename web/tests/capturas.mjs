@@ -84,7 +84,8 @@ export default async function (t) {
   await t.wait(900);
   await shot('modelo');
   await esc();
-  await t.eval(`document.querySelector('.ai-btn').click()`);
+  await t.eval(`document.querySelector('.ai-btn.on')?.click()`);
+  await t.wait(500);
 
   // plantillas
   await t.eval(`B.clear()`);
@@ -93,7 +94,7 @@ export default async function (t) {
     B.clear(); B.title('Apuntes de historia');
     const c = B.box(0, 0, 220, 90, 'Revolución Industrial', '#ffd94d', 'ellipse');
     [['Causas', -330, -190, '#c6dcff', ['Carbón', 'Comercio']], ['Inventos', 330, -190, '#adf0c7', ['Telar', 'Máquina de vapor']], ['Ciudades', -330, 190, '#ffc6c6', ['Migración', 'Fábricas']], ['Consecuencias', 330, 190, '#dedbff', ['Sindicatos', 'Ferrocarril']]].forEach(([n, x, y, f, kids]) => {
-      const r = B.box(x, y, 180, 64, n, f); B.link(c, r, 'curve', { endCap: 'none' });
+      const r = B.box(x, y, 180, 64, n, f); B.link(c, r, 'curve', { endCap: 'none', fromAt: [x < 0 ? 0 : 1, 0.5], toAt: [x < 0 ? 1 : 0, 0.5] });
       kids.forEach((k, i) => { const n = B.note(x + (x < 0 ? -190 : 220), y - 70 + i * 135, k, f, 125); B.link(r, n, 'curve', { endCap: 'none' }); });
     });
     B.view(-1310, -555, 0.7);
