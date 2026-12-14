@@ -16,7 +16,7 @@ export interface MenuItem {
   keepOpen?: boolean;
 }
 
-type Placement = 'right' | 'bottom' | 'bottom-end' | 'top-end' | 'top' | 'right-start';
+type Placement = 'right' | 'bottom' | 'bottom-end' | 'top-end' | 'top' | 'top-start' | 'right-start';
 
 const stack: { el: HTMLElement; anchor?: HTMLElement; onClose?: () => void }[] = [];
 
@@ -42,6 +42,7 @@ function position(el: HTMLElement, anchor: DOMRect, placement: Placement) {
     case 'bottom': x = anchor.left; y = anchor.bottom + 8; break;
     case 'bottom-end': x = anchor.right - r.width; y = anchor.bottom + 8; break;
     case 'top-end': x = anchor.right - r.width; y = anchor.top - r.height - 8; break;
+    case 'top-start': x = anchor.left; y = anchor.top - r.height - 8; break;
     case 'top': x = anchor.left + anchor.width / 2 - r.width / 2; y = anchor.top - r.height - 8; break;
   }
   x = Math.max(8, Math.min(innerWidth - r.width - 8, x));

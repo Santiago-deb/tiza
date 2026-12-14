@@ -15,6 +15,15 @@ Registro vivo para retomar. Plan completo: fases 0 a 6.
   (`web/tests/mcp.mjs`) y Claude Code real dibujando un diagrama de 3 pasos y señalando un marco fuera de vista (US$ 0,09).
 - Registrado en Claude Code del usuario: `claude mcp add tiza -s user …`.
 
+**Después (mismo día)**
+- Chat rehecho: una tarjeta con encabezado (quién responde, historial, charla nueva, contraer, cerrar), respuestas con
+  Markdown (títulos, listas, negrita, código, citas, tablas, enlaces), charlas guardadas por tablero.
+- Velocidad: la primera prueba usaba Opus 5.5 con esfuerzo "high" (config general) → lento. Ahora Sonnet 5.5 · bajo por
+  defecto + prompt propio: 11 s para dibujar un diagrama y señalar un marco. Selector de modelo (Sonnet, Opus, Fable, Haiku)
+  y esfuerzo (bajo → máximo) en el cuadro.
+- Sesiones vinculadas: `wait_message` + `say`; el chat copia modelo y esfuerzo de la sesión de Claude Code conectada.
+- MCP del usuario renombrado a `--name "Claude Code"` (el del chat se llama "Claude").
+
 **Pendiente**
 - Video de Miro con las herramientas de trazo: no se encontró en disco (solo el del botón). Los cursores se hicieron según la
   descripción; ajustar cuando esté el video.

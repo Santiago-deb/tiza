@@ -61,9 +61,19 @@ Claude Code / Codex ──stdio (MCP)──▶ tiza-mcp.mjs ◀──HTTP 127.0.
   (`--strict-mcp-config --tools "" --allowedTools mcp__tiza`): solo puede tocar el tablero. La salida `stream-json` llega como
   eventos `agent-stream`; la sesión se guarda por tablero y se retoma con `--resume`. Usa la cuenta de Claude Code del usuario.
 
+- Chat: modelo y esfuerzo propios, elegidos en el selector del cuadro (por defecto Sonnet 5.5 · bajo: responde en ~10 s).
+  Usa un prompt de sistema propio (`--system-prompt`, más corto que el de Claude Code) y no carga herramientas de la
+  computadora; "Usar mis skills" agrega solo `Skill` y `Read`.
+- Sesiones vinculadas: un Claude Code de la terminal (o Codex) con el MCP `tiza` aparece en el selector "Quién responde".
+  Lo que el usuario escribe le llega por `wait_message` (y adjunto a cualquier otra respuesta); contesta con `say`.
+  El puente detecta el modelo de esa sesión (registro `~/.claude/projects/*/<CLAUDE_CODE_SESSION_ID>.jsonl`) y su
+  esfuerzo (`CLAUDE_EFFORT`), lo anota en `agentes/<pid>.json` cada 10 s, y el chat de Tiza pasa a usar los mismos.
+- Dónde quedan las charlas: en Tiza, por tablero (`localStorage` `tiza.ai.chats.<tablero>`, últimas 40, botón de historial);
+  la sesión completa de Claude, en `~/.claude/projects/-home-<usuario>--local-share-ar-tiza-app-asistente/` (se retoma con `--resume`).
+
 Herramientas: `board_overview`, `list_elements`, `get_elements`, `find`, `screenshot` (PNG para que el agente vea dibujos),
 `create` (notas, textos, formas, conectores con `#índice`, trazos, marcos, emojis), `update`, `delete`, `point_at` (resalta y
-ofrece "Ir"), `select`, `history` (undo, redo, list, restore), `user_activity`, `say`.
+ofrece "Ir"), `select`, `history` (undo, redo, list, restore), `user_activity`, `wait_message`, `say`.
 
 ## Pruebas
 

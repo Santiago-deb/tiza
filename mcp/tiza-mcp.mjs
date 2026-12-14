@@ -9,7 +9,7 @@
 // Sin dependencias: solo Node 18+.
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, readdirSync, statSync, openSync, readSync, closeSync, readFileSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +17,8 @@ const args = process.argv.slice(2);
 const arg = (k, d) => { const i = args.indexOf(k); return i >= 0 && args[i + 1] ? args[i + 1] : d; };
 const NAME = arg('--name', process.env.TIZA_AGENT ?? 'Claude');
 const COLOR = arg('--color', process.env.TIZA_AGENT_COLOR ?? '');
+// chat = lo lanzó el cuadro de chat de Tiza para una sola respuesta; session = una sesión tuya (terminal, Codex…)
+const ROLE = arg('--role', process.env.TIZA_AGENT_ROLE ?? 'session');
 
 function dataDir() {
   if (process.env.TIZA_DIR) return process.env.TIZA_DIR;
@@ -24,6 +26,54 @@ function dataDir() {
   if (platform() === 'win32') return join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), id);
   if (platform() === 'darwin') return join(homedir(), 'Library', 'Application Support', id);
   return join(process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'), id);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Modelo y esfuerzo de la sesión que lanzó este puente (para que Tiza use los mismos)
+// Claude Code les pasa a sus procesos CLAUDE_CODE_SESSION_ID y CLAUDE_EFFORT; el modelo real
+// sale del registro de esa sesión (~/.claude/projects/*/<sesión>.jsonl), así sigue a /model.
+// ---------------------------------------------------------------------------------------------
+function tail(path, bytes = 400000) {
+  const size = statSync(path).size;
+  const fd = openSync(path, 'r');
+  const len = Math.min(bytes, size);
+  const buf = Buffer.alloc(len);
+  readSync(fd, buf, 0, len, size - len);
+  closeSync(fd);
+  return buf.toString('utf8');
+}
+let transcript = null;
+function findTranscript(sid) {
+  const base = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude'), 'projects');
+  try {
+    for (const d of readdirSync(base)) {
+      const f = join(base, d, sid + '.jsonl');
+      try { statSync(f); return f; } catch { /* no está en esta carpeta */ }
+    }
+  } catch { /* sin carpeta de proyectos */ }
+  return null;
+}
+function parentArg(flag) {
+  try {
+    const args = readFileSync(`/proc/${process.ppid}/cmdline`, 'utf8').split('\0');
+    const i = args.indexOf(flag);
+    return i >= 0 ? args[i + 1] : undefined;
+  } catch { return undefined; }
+}
+function detectModel() {
+  const sid = process.env.CLAUDE_CODE_SESSION_ID;
+  let model = arg('--model', process.env.TIZA_AGENT_MODEL ?? '') || parentArg('--model');
+  if (sid) {
+    transcript ??= findTranscript(sid);
+    if (transcript) {
+      try {
+        const all = [...tail(transcript).matchAll(/"model":"(claude-[a-z0-9.-]+)"/g)];
+        if (all.length) model = all[all.length - 1][1];
+      } catch { /* registro inaccesible */ }
+    }
+  }
+  const effort = process.env.CLAUDE_EFFORT || parentArg('--effort') || undefined;
+  return { model: model || undefined, effort, session: sid ? sid.slice(0, 8) : undefined };
 }
 
 const log = (...a) => process.stderr.write('[tiza-mcp] ' + a.join(' ') + '\n');
@@ -120,6 +170,11 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {} },
   },
   {
+    name: 'wait_message',
+    description: 'Espera el próximo mensaje que el usuario te escriba desde el cuadro de chat de Tiza (eligiéndote como destinatario). Devuelve los mensajes pendientes o `none` si pasó el tiempo. Para quedarte vinculado a Tiza: llamala en bucle y respondé con say o dibujando.',
+    inputSchema: { type: 'object', properties: { timeout_s: { type: 'number', description: 'máximo 120, por defecto 90' } } },
+  },
+  {
     name: 'say',
     description: 'Muestra un mensaje tuyo en el chat del asistente de Tiza y en un globo junto a tu cursor. Respuestas cortas: lo largo va como texto o notas en el tablero.',
     inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
@@ -135,6 +190,8 @@ const waiting = new Map(); // id → { resolve, timer }
 let pollers = [];          // respuestas HTTP abiertas de Tiza esperando un pedido
 let lastSeen = 0;          // última vez que Tiza preguntó
 let seq = 0;
+const inbox = [];         // mensajes del usuario para este agente (desde el chat de Tiza)
+let inboxWaiter = null;   // resolve de un wait_message en curso
 
 const ALLOWED_ORIGINS = /^(tauri:\/\/localhost|https?:\/\/tauri\.localhost|http:\/\/(localhost|127\.0\.0\.1):\d+)$/;
 
@@ -180,6 +237,17 @@ const server = http.createServer(async (req, res) => {
     deliver();
     return;
   }
+  if (req.method === 'POST' && url.pathname === '/message') {
+    try {
+      const { text } = JSON.parse(await readBody(req));
+      if (typeof text === 'string' && text.trim()) {
+        inbox.push({ text: text.slice(0, 20000), at: new Date().toLocaleTimeString() });
+        if (inboxWaiter) { const w = inboxWaiter; inboxWaiter = null; w(); }
+      }
+      res.writeHead(204); res.end();
+    } catch { res.writeHead(400); res.end(); }
+    return;
+  }
   if (req.method === 'POST' && url.pathname === '/result') {
     try {
       const { id, result, error } = JSON.parse(await readBody(req));
@@ -223,7 +291,8 @@ async function handle(msg) {
         `Estás conectado a Tiza, la pizarra infinita del usuario, como "${NAME}". El usuario ve tu cursor con tu nombre. ` +
         'Empezá con board_overview. Respondé dibujando en el tablero (notas, formas, conectores, trazos) o con texto corto (say). ' +
         'No tapes lo que ya hay: ubicá lo nuevo en un hueco cerca de la vista del usuario. Para ubicar algo usá find y point_at. ' +
-        'Para ver dibujos a mano usá screenshot. Todo lo que hacés se puede deshacer con Ctrl+Z.',
+        'Para ver dibujos a mano usá screenshot (pocas veces: cada imagen es cara). Todo lo que hacés se puede deshacer con Ctrl+Z. ' +
+        'Si el usuario te pide vincularte a Tiza, llamá wait_message en bucle: lo que te escriba en el chat de Tiza te llega ahí; respondé con say (admite Markdown) o dibujando.',
     } });
     return;
   }
@@ -232,10 +301,18 @@ async function handle(msg) {
   if (method === 'tools/call') {
     const name = params?.name;
     if (!TOOLS.some((t) => t.name === name)) { send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'herramienta desconocida: ' + name } }); return; }
+    if (name === 'wait_message') {
+      const secs = Math.max(1, Math.min(120, Number(params?.arguments?.timeout_s) || 90));
+      if (!inbox.length) await new Promise((ok) => { inboxWaiter = ok; setTimeout(() => { if (inboxWaiter === ok) inboxWaiter = null; ok(); }, secs * 1000); });
+      const msgs = inbox.splice(0, inbox.length);
+      send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: msgs.length ? JSON.stringify({ user_messages: msgs }) : 'none' }] } });
+      return;
+    }
     const { result, error } = await callTiza(name, params?.arguments ?? {});
     if (error) { send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: String(error) }], isError: true } }); return; }
     const content = [];
-    if (result?.image) content.push({ type: 'image', data: result.image, mimeType: 'image/png' });
+    if (inbox.length) content.push({ type: 'text', text: 'Mensajes nuevos del usuario en Tiza: ' + JSON.stringify(inbox.splice(0, inbox.length)) });
+    if (result?.image) content.push({ type: 'image', data: result.image, mimeType: 'image/jpeg' });
     const rest = result?.image ? { ...result, image: undefined } : result;
     content.push({ type: 'text', text: typeof rest === 'string' ? rest : JSON.stringify(rest) });
     send({ jsonrpc: '2.0', id, result: { content } });
@@ -265,10 +342,21 @@ process.stdin.on('data', (chunk) => {
 const dir = join(dataDir(), 'agentes');
 const file = join(dir, `${process.pid}.json`);
 
+let registered = '';
+function register(port) {
+  const info = { name: NAME, role: ROLE, color: COLOR || undefined, port, token: TOKEN, pid: process.pid, since: Date.now(), ...(ROLE === 'chat' ? {} : detectModel()) };
+  const key = JSON.stringify({ ...info, since: 0 });
+  if (key === registered) return;
+  registered = key;
+  writeFileSync(file, JSON.stringify(info), { mode: 0o600 });
+}
+
 server.listen(0, '127.0.0.1', () => {
   const { port } = server.address();
   mkdirSync(dir, { recursive: true });
-  writeFileSync(file, JSON.stringify({ name: NAME, color: COLOR || undefined, port, token: TOKEN, pid: process.pid, since: Date.now() }), { mode: 0o600 });
+  register(port);
+  // si el usuario cambia de modelo en su sesión (/model), Tiza se entera
+  if (ROLE !== 'chat') setInterval(() => register(port), 10000).unref();
   log(`${NAME} escuchando en 127.0.0.1:${port}`);
 });
 

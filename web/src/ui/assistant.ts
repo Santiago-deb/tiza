@@ -1,29 +1,76 @@
-// Asistente (botón ✦ de la barra): cuadro de chat abajo al centro, como el de Miro, con su animación de apertura
-// (el botón se pone amarillo y un brillo sube desde el cuadro y se desvanece). Lo que se pregunta acá lo responde
-// Claude Code, que se conecta al tablero por el puente MCP: su cursor aparece y dibuja o señala en el tablero.
+// Asistente (botón ✦ de la barra): tarjeta de chat abajo al centro, con la animación de apertura de Miro
+// (el botón se pone amarillo y un brillo sube desde el cuadro). Responde:
+//  - "Claude · chat": lanza Claude Code (claude -p) con el puente MCP, para una respuesta por mensaje;
+//  - una sesión vinculada (tu terminal de Claude Code, Codex…): el mensaje le llega por wait_message y contesta con say.
+// Las charlas se guardan por tablero (historial) y las respuestas se muestran con Markdown.
 import { app } from '../app';
-import { agentColor, pinPresence, sayListeners, startAgents } from '../agent';
+import { agentColor, onAgents, pinPresence, sayListeners, sendToAgent, sessionModelListeners, sessions, startAgents } from '../agent';
 import { isTauri } from '../storage';
 import { h, icon, toast } from './dom';
+import { renderMarkdown } from './markdown';
+import { closePopovers, menu, popover, type MenuItem } from './menu';
 
 const TOOL_LABEL: Record<string, string> = {
   board_overview: 'Mirando el tablero', list_elements: 'Repasando los elementos', get_elements: 'Leyendo elementos',
   find: 'Buscando en el tablero', screenshot: 'Mirando de cerca', create: 'Dibujando', update: 'Editando',
   delete: 'Borrando', point_at: 'Señalando', select: 'Seleccionando', history: 'Revisando el historial',
-  user_activity: 'Viendo lo que hiciste', say: 'Escribiendo',
+  user_activity: 'Viendo lo que hiciste', say: 'Escribiendo', Skill: 'Usando una skill', Read: 'Leyendo una skill',
 };
 
+// --- preferencias: modelo y esfuerzo del chat ---------------------------------------------------
+// Se eligen en el selector del cuadro. Si se vincula una sesión de Claude Code, el chat pasa a usar su mismo
+// modelo y esfuerzo (y los sigue si los cambia con /model o /effort).
+const MODELS: [string, string, string][] = [
+  ['claude-sonnet-5-5', 'Sonnet 5.5', 'rápido y muy bueno (recomendado)'],
+  ['claude-opus-5-5', 'Opus 5.5', 'el más capaz, más lento'],
+  ['claude-fable-5-2', 'Fable 5.2', ''],
+  ['claude-haiku-5-5', 'Haiku 5.5', 'el más liviano'],
+];
+const EFFORTS: [string, string][] = [['low', 'Bajo'], ['medium', 'Medio'], ['high', 'Alto'], ['xhigh', 'Muy alto'], ['max', 'Máximo']];
+interface Prefs { model: string; effort: string; skills: boolean; syncedFrom?: string }
+const ALIAS: Record<string, string> = { sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5', haiku: 'claude-haiku-5-5' };
+const prefs: Prefs = { model: 'claude-sonnet-5-5', effort: 'low', skills: false, ...JSON.parse(localStorage.getItem('tiza.ai.prefs') ?? '{}') };
+prefs.model = ALIAS[prefs.model] ?? prefs.model;
+const savePrefs = () => localStorage.setItem('tiza.ai.prefs', JSON.stringify(prefs));
+
+/** "claude-opus-5-5" → "Opus 5.5" */
+export function modelLabel(id: string) {
+  const known = MODELS.find(([m]) => m === id);
+  if (known) return known[1];
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?/.exec(id);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] && m[3].length < 3 ? '.' + m[3] : ''}` : id;
+}
+const effortLabel = (e: string) => EFFORTS.find(([k]) => k === e)?.[1] ?? e;
+
+// --- charlas guardadas por tablero -----------------------------------------------------------
+interface Msg { who: 'user' | 'agent' | 'info'; text: string; name?: string }
+interface Chat { id: string; title: string; at: number; session?: string; messages: Msg[] }
+const chatsKey = () => 'tiza.ai.chats.' + app.boardId;
+function loadChats(): Chat[] { try { return JSON.parse(localStorage.getItem(chatsKey()) ?? '[]'); } catch { return []; } }
+function saveChat(c: Chat) {
+  if (!c.messages.length) return;
+  const all = loadChats().filter((x) => x.id !== c.id);
+  all.unshift(c);
+  localStorage.setItem(chatsKey(), JSON.stringify(all.slice(0, 40)));
+}
+const newChat = (): Chat => ({ id: Math.random().toString(36).slice(2, 10), title: '', at: Date.now(), messages: [] });
+
+// --- estado ---------------------------------------------------------------------------------
 let wrap: HTMLElement;
+let card: HTMLElement;
 let log: HTMLElement;
 let input: HTMLTextAreaElement;
 let send: HTMLButtonElement;
 let glow: HTMLElement;
+let who: HTMLButtonElement;
+let modelPill: HTMLButtonElement;
 let button: HTMLButtonElement | null = null;
 let running = false;
-let current: { el: HTMLElement; text: HTMLElement; raw: string } | null = null;
+let target = 'chat'; // 'chat' o el pid de una sesión vinculada
+let chat = newChat();
+let current: { el: HTMLElement; body: HTMLElement; raw: string } | null = null;
 let status: HTMLElement | null = null;
-
-const sessionKey = () => 'tiza.ai.session.' + app.boardId;
+let waitingFor: string | null = null; // nombre de la sesión vinculada que tiene que contestar
 
 export function bindAssistantButton(b: HTMLButtonElement) {
   button = b;
@@ -32,37 +79,61 @@ export function bindAssistantButton(b: HTMLButtonElement) {
 
 export function toggleAssistant(open = !wrap.classList.contains('open')) {
   wrap.classList.toggle('open', open);
+  document.body.classList.toggle('assistant-open', open);
   button?.classList.toggle('on', open);
-  pinPresence('Claude', open); // con el cuadro abierto, el cursor de Claude te acompaña
+  pinPresence('Claude', open && target === 'chat'); // con el cuadro abierto, el cursor de Claude te acompaña
   if (open) {
-    // reinicia la animación del brillo
     glow.classList.remove('play');
-    void glow.offsetWidth;
+    void glow.offsetWidth; // reinicia la animación
     glow.classList.add('play');
     setTimeout(() => input.focus(), 120);
-  }
+  } else closePopovers();
 }
 
-function addMessage(who: 'user' | 'agent' | 'info', text: string, name = 'Claude') {
+function setCollapsed(v: boolean) {
+  wrap.classList.toggle('collapsed', v);
+}
+
+function scrollEnd() { log.scrollTop = log.scrollHeight; }
+
+function msgEl(m: Msg) {
+  const name = m.name ?? 'Claude';
   const color = agentColor(name);
-  const t = h('div.msg-text', {}, text);
-  const el = h(`div.msg.${who}`, {},
-    who === 'agent' ? h('div.msg-name', { style: `color:${color}` }, h('span.agent-dot', { style: `background:${color}` }), name) : '',
-    t,
+  const body = h('div.msg-body');
+  if (m.who === 'agent') body.append(renderMarkdown(m.text));
+  else body.textContent = m.text;
+  const el = h(`div.msg.${m.who}`, {},
+    m.who === 'agent' ? h('div.msg-name', {}, h('span.agent-avatar', { style: `background:${color}` }, name[0]), name) : '',
+    body,
   );
+  return { el, body };
+}
+
+function addMessage(m: Msg, store = true) {
+  const { el, body } = msgEl(m);
+  status?.remove();
   log.append(el);
+  if (status) log.append(status);
   wrap.classList.add('has-log');
-  log.scrollTop = log.scrollHeight;
-  return { el, text: t };
+  setCollapsed(false);
+  scrollEnd();
+  if (store) {
+    chat.messages.push(m);
+    if (!chat.title && m.who === 'user') chat.title = m.text.slice(0, 60);
+    chat.at = Date.now();
+    saveChat(chat);
+  }
+  return { el, body };
 }
 
 function setStatus(s: string | null) {
   status?.remove();
   status = null;
   if (!s) return;
-  status = h('div.msg-status', {}, h('span.spinner'), s + '…');
+  status = h('div.msg-status', {}, h('span.dots', {}, h('i'), h('i'), h('i')), s);
   log.append(status);
-  log.scrollTop = log.scrollHeight;
+  wrap.classList.add('has-log');
+  scrollEnd();
 }
 
 function setRunning(v: boolean) {
@@ -72,53 +143,157 @@ function setRunning(v: boolean) {
   wrap.classList.toggle('running', v);
 }
 
+function targetName() {
+  if (target === 'chat') return 'Claude';
+  return sessions.get(target)?.name ?? 'Sesión';
+}
+
+function refreshModel() {
+  const sync = prefs.syncedFrom ? h('span.pill-sync', { 'data-tip': `Igual que tu sesión de ${prefs.syncedFrom}` }, icon('link', 12)) : '';
+  modelPill.replaceChildren(sync, h('span', {}, `${modelLabel(prefs.model)} · ${effortLabel(prefs.effort)}`), icon('chevron-down', 13));
+  modelPill.style.display = target === 'chat' ? '' : 'none';
+}
+
+function openModelMenu() {
+  const pick = (patch: Partial<Prefs>) => { Object.assign(prefs, patch, { syncedFrom: undefined }); savePrefs(); refreshModel(); refreshWho(); closePopovers(); };
+  const items: MenuItem[] = [
+    { label: 'Modelo', disabled: true },
+    ...MODELS.map(([id, label, hint]) => ({ label, hint, radio: () => prefs.model === id, action: () => pick({ model: id }) })),
+    ...(MODELS.some(([id]) => id === prefs.model) ? [] : [{ label: modelLabel(prefs.model), hint: 'de tu sesión', radio: () => true }]),
+    { separator: true },
+    { label: 'Cuánto piensa', disabled: true },
+    ...EFFORTS.map(([e, label]) => ({ label, hint: e === 'low' ? 'responde en segundos' : e === 'max' ? 'puede tardar minutos' : undefined, radio: () => prefs.effort === e, action: () => pick({ effort: e }) })),
+  ];
+  if (prefs.syncedFrom) items.push({ separator: true }, { label: `Sincronizado con ${prefs.syncedFrom}`, icon: 'link', disabled: true });
+  popover(modelPill, menu(items), 'top-end');
+}
+
+function refreshWho() {
+  if (target !== 'chat' && !sessions.has(target)) target = 'chat';
+  if (modelPill) refreshModel();
+  const name = targetName();
+  who.replaceChildren(
+    h('span.agent-avatar', { style: `background:${agentColor(name)}` }, name[0]),
+    h('span.who-name', {}, name),
+    h('span.who-sub', {}, target === 'chat' ? 'chat' : `sesión vinculada${sessions.get(target)?.model ? ' · ' + modelLabel(sessions.get(target)!.model!) : ''}`),
+    icon('chevron-down', 14),
+  );
+  input.placeholder = target === 'chat' ? 'Preguntale a Claude o pedile que dibuje…' : `Escribile a ${name} (tu sesión vinculada)…`;
+}
+
+function openWhoMenu() {
+  const items: MenuItem[] = [
+    { label: 'Claude · chat', hint: 'responde con Claude Code', radio: () => target === 'chat', action: () => { target = 'chat'; pinPresence('Claude', true); refreshWho(); closePopovers(); } },
+  ];
+  for (const [pid, a] of sessions) items.push({ label: `${a.name} · sesión vinculada`, radio: () => target === pid, action: () => { target = pid; pinPresence('Claude', false); refreshWho(); closePopovers(); } });
+  items.push(
+    { separator: true },
+    { label: 'Usar mis skills', toggle: () => prefs.skills, action: () => { prefs.skills = !prefs.skills; savePrefs(); }, keepOpen: true },
+    { separator: true },
+    { label: 'Vincular una sesión de Claude Code…', icon: 'bot', action: () => import('./panels').then((m) => m.openAIPanel()) },
+  );
+  popover(who, menu(items), 'top-start');
+}
+
+function showHistory() {
+  const list = loadChats();
+  const panel = h('div.chat-history', {}, h('div.chat-history-title', {}, 'Charlas de este tablero'));
+  if (!list.length) panel.append(h('p.muted', {}, 'Todavía no hay charlas guardadas.'));
+  for (const c of list) {
+    const row = h('button.chat-row', {}, h('span.chat-row-title', {}, c.title || '(sin título)'), h('span.chat-row-date', {}, new Date(c.at).toLocaleString()));
+    row.addEventListener('click', () => { openChat(c); closePopovers(); });
+    panel.append(row);
+  }
+  popover(card.querySelector<HTMLElement>('.assistant-history')!, panel, 'top-end');
+}
+
+function openChat(c: Chat) {
+  chat = c;
+  current = null;
+  log.replaceChildren();
+  status = null;
+  wrap.classList.toggle('has-log', c.messages.length > 0);
+  for (const m of c.messages) addMessage(m, false);
+}
+
+function resetChat() {
+  if (running) return;
+  chat = newChat();
+  current = null;
+  status = null;
+  log.replaceChildren();
+  wrap.classList.remove('has-log');
+  input.focus();
+}
+
+// --- enviar -----------------------------------------------------------------------------------
 async function ask() {
   const prompt = input.value.trim();
   if (!prompt || running) return;
-  if (!isTauri) { toast('El asistente funciona en la app de escritorio de Tiza'); return; }
   input.value = '';
   autoGrow();
-  addMessage('user', prompt);
+  addMessage({ who: 'user', text: prompt });
   current = null;
+
+  if (target !== 'chat') {
+    const name = targetName();
+    try {
+      await sendToAgent(target, prompt);
+      waitingFor = name;
+      setStatus(`Esperando a ${name}`);
+    } catch (e) {
+      addMessage({ who: 'info', text: String((e as Error).message ?? e) });
+    }
+    return;
+  }
+  if (!isTauri) { addMessage({ who: 'info', text: 'El chat con Claude funciona en la app de escritorio de Tiza.' }); return; }
+  gotText = false;
   setStatus('Pensando');
   setRunning(true);
   const { invoke } = await import('@tauri-apps/api/core');
   try {
-    await invoke('agent_ask', { prompt, session: localStorage.getItem(sessionKey()) });
+    await invoke('agent_ask', { prompt, session: chat.session ?? null, model: prefs.model, effort: prefs.effort, skills: prefs.skills });
   } catch (e) {
     setStatus(null);
     setRunning(false);
-    addMessage('info', String(e));
+    addMessage({ who: 'info', text: String(e) });
   }
 }
 
+let paint = 0;
+let gotText = false;
 function onLine(line: string) {
   let m: Record<string, unknown>;
   try { m = JSON.parse(line); } catch { return; }
   const type = m.type as string;
-  if (type === 'system' && m.subtype === 'init' && m.session_id) localStorage.setItem(sessionKey(), m.session_id as string);
+  if (type === 'system' && m.subtype === 'init' && m.session_id) { chat.session = m.session_id as string; saveChat(chat); }
   if (type === 'stream_event') {
     const ev = m.event as { type: string; delta?: { type: string; text?: string }; content_block?: { type: string; name?: string } };
     if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
       const name = (ev.content_block.name ?? '').replace(/^mcp__tiza__/, '');
       setStatus(TOOL_LABEL[name] ?? 'Trabajando');
+      if (current) current = null; // el texto que siga va en un mensaje nuevo
     }
     if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) {
-      setStatus(null);
-      if (!current) { const { el, text } = addMessage('agent', ''); current = { el, text, raw: '' }; }
-      else if (current.raw && !current.raw.endsWith('\n') && current.el !== log.lastElementChild) current.raw += '\n\n';
+      if (!current) { status?.remove(); const { el, body } = msgEl({ who: 'agent', text: '' }); log.append(el); if (status) log.append(status); current = { el, body, raw: '' }; wrap.classList.add('has-log'); }
+      gotText = true;
       current.raw += ev.delta.text;
-      current.text.textContent = current.raw;
-      log.scrollTop = log.scrollHeight;
+      if (!paint) paint = requestAnimationFrame(() => { paint = 0; if (current) { current.body.replaceChildren(renderMarkdown(current.raw)); scrollEnd(); } });
     }
+  }
+  if (type === 'assistant') {
+    // texto completo de cada turno: se guarda en la charla
+    const msg = m.message as { content: { type: string; text?: string }[] };
+    const text = msg.content.filter((c) => c.type === 'text').map((c) => c.text).join('').trim();
+    if (text) { chat.messages.push({ who: 'agent', text, name: 'Claude' }); chat.at = Date.now(); saveChat(chat); }
   }
   if (type === 'result') {
     setStatus(null);
-    if (m.session_id) localStorage.setItem(sessionKey(), m.session_id as string);
+    if (m.session_id) { chat.session = m.session_id as string; saveChat(chat); }
     const r = (m.result as string) ?? '';
-    if (m.is_error) addMessage('info', r || 'El asistente no pudo terminar.');
-    else if (!current && r) addMessage('agent', r);
-    else if (current && r) { current.raw = r; current.text.textContent = r; }
+    if (m.is_error) addMessage({ who: 'info', text: r || 'El asistente no pudo terminar.' });
+    else if (!gotText && r) addMessage({ who: 'agent', text: r, name: 'Claude' }, false);
+    current = null;
   }
 }
 
@@ -130,16 +305,35 @@ function autoGrow() {
 export function mountAssistant(root: HTMLElement) {
   glow = h('div.ai-glow', {}, h('i'), h('i'), h('i'));
   log = h('div.assistant-log');
-  input = h('textarea.assistant-input', { rows: '1', placeholder: 'Preguntale a Claude o pedile que dibuje…', 'aria-label': 'Mensaje para el asistente' }) as HTMLTextAreaElement;
+  input = h('textarea.assistant-input', { rows: '1', 'aria-label': 'Mensaje para el asistente' }) as HTMLTextAreaElement;
   send = h('button.assistant-send', { 'data-tip': 'Enviar (Enter)', 'aria-label': 'Enviar' }, icon('arrowUp', 16));
-  const reset = h('button.icon-btn.assistant-reset', { 'data-tip': 'Conversación nueva', 'aria-label': 'Conversación nueva' }, icon('rotate', 16));
-  const chip = h('div.assistant-chip', {}, h('span.agent-dot', { style: `background:${agentColor('Claude')}` }), 'Claude');
-  const close = h('button.icon-btn.assistant-close', { 'data-tip': 'Cerrar (Esc)', 'aria-label': 'Cerrar' }, icon('x', 16));
-  const box = h('div.assistant-box', {}, chip, input, reset, send);
-  wrap = h('div.assistant', {}, h('div.assistant-head', {}, close), log, box);
+  who = h('button.assistant-who', { 'data-tip': 'Quién responde, modelo y skills' }) as HTMLButtonElement;
+  const btn = (cls: string, ic: string, tip: string) => h(`button.icon-btn.${cls}`, { 'data-tip': tip, 'aria-label': tip }, icon(ic, 16));
+  const histBtn = btn('assistant-history', 'history', 'Charlas anteriores');
+  const newBtn = btn('assistant-new', 'edit', 'Charla nueva');
+  const foldBtn = btn('assistant-fold', 'chevron-down', 'Contraer');
+  const closeBtn = btn('assistant-close', 'x', 'Cerrar (Esc)');
+  const head = h('div.assistant-head', {}, who, h('div.grow'), histBtn, newBtn, foldBtn, closeBtn);
+  modelPill = h('button.model-pill', { 'data-tip': 'Modelo y cuánto piensa' }) as HTMLButtonElement;
+  const box = h('div.assistant-box', {}, input, modelPill, send);
+  card = h('div.assistant-card', {}, head, log, box);
+  wrap = h('div.assistant', {}, card);
   root.append(glow, wrap);
+  refreshWho();
+  refreshModel();
+  modelPill.addEventListener('click', openModelMenu);
+  // sesión de Claude Code vinculada: el chat usa su mismo modelo y esfuerzo
+  sessionModelListeners.add((a) => {
+    const effort = EFFORTS.some(([e]) => e === a.effort) ? a.effort! : prefs.effort;
+    if (prefs.model === a.model && prefs.effort === effort && prefs.syncedFrom === a.name) return;
+    Object.assign(prefs, { model: a.model, effort, syncedFrom: a.name });
+    savePrefs();
+    refreshModel();
+    toast(`Tiza usa ${modelLabel(a.model!)} · ${effortLabel(effort).toLowerCase()}, como tu sesión de ${a.name}`);
+  });
 
   input.addEventListener('input', autoGrow);
+  input.addEventListener('focus', () => setCollapsed(false));
   input.addEventListener('keydown', (ev) => {
     ev.stopPropagation(); // que las letras no cambien de herramienta
     if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); ask(); }
@@ -150,21 +344,26 @@ export function mountAssistant(root: HTMLElement) {
     const { invoke } = await import('@tauri-apps/api/core');
     invoke('agent_stop');
   });
-  reset.addEventListener('click', () => {
-    localStorage.removeItem(sessionKey());
-    log.replaceChildren();
-    wrap.classList.remove('has-log');
-    current = null;
-    toast('Conversación nueva');
+  who.addEventListener('click', openWhoMenu);
+  histBtn.addEventListener('click', showHistory);
+  newBtn.addEventListener('click', resetChat);
+  foldBtn.addEventListener('click', () => setCollapsed(!wrap.classList.contains('collapsed')));
+  closeBtn.addEventListener('click', () => toggleAssistant(false));
+  // enlaces del chat: en la app de escritorio se abren en el navegador
+  log.addEventListener('click', async (ev) => {
+    const a = (ev.target as HTMLElement).closest('a');
+    if (!a) return;
+    ev.preventDefault();
+    if (isTauri) { const { invoke } = await import('@tauri-apps/api/core'); invoke('plugin:opener|open_url', { url: a.href }); }
+    else window.open(a.href, '_blank', 'noopener');
   });
-  close.addEventListener('click', () => toggleAssistant(false));
 
   sayListeners.add((name, _color, text) => {
-    if (!wrap.classList.contains('open')) return;
-    setStatus(null);
-    addMessage('agent', text, name);
-    current = null;
+    if (waitingFor && name === waitingFor) { waitingFor = null; setStatus(null); }
+    if (target === 'chat' && running) return; // en el chat la respuesta final ya llega por la salida de Claude
+    addMessage({ who: 'agent', text, name });
   });
+  onAgents(refreshWho);
 
   if (isTauri) {
     import('@tauri-apps/api/event').then(({ listen }) => {
@@ -172,11 +371,14 @@ export function mountAssistant(root: HTMLElement) {
       listen<{ code: number | null; stderr: string }>('agent-done', (e) => {
         setStatus(null);
         setRunning(false);
-        if (e.payload.code && e.payload.code !== 0 && !current) addMessage('info', 'Claude terminó con un error.\n' + e.payload.stderr.trim().slice(-600));
+        if (e.payload.code && e.payload.code !== 0 && !current) addMessage({ who: 'info', text: 'Claude terminó con un error.\n' + e.payload.stderr.trim().slice(-600) });
         current = null;
       });
     });
   }
-  app.on('board', () => { log.replaceChildren(); wrap.classList.remove('has-log'); current = null; });
+  app.on('board', () => {
+    const last = loadChats()[0];
+    if (last && Date.now() - last.at < 6 * 3600e3) openChat(last); else resetChat();
+  });
   startAgents();
 }

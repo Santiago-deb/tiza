@@ -11,7 +11,7 @@ import { canvas } from './canvas';
 import { storage, isTauri } from './storage';
 import { toast, h } from './ui/dom';
 
-export interface AgentInfo { name: string; color?: string; port: number; token: string; pid: number }
+export interface AgentInfo { name: string; role?: 'chat' | 'session'; color?: string; port: number; token: string; pid: number; model?: string; effort?: string; session?: string }
 
 interface Presence {
   key: string;
@@ -39,6 +39,10 @@ export function agentColor(name: string, given?: string) {
 
 export const presences = new Map<string, Presence>();
 const connected = new Map<string, AbortController>();
+/** Sesiones vinculables (terminal, Codex…): no las que lanza el chat para una sola respuesta. */
+export const sessions = new Map<string, AgentInfo>();
+/** Avisos cuando una sesión vinculada se conecta o cambia de modelo/esfuerzo (para que el chat use los mismos). */
+export const sessionModelListeners = new Set<(a: AgentInfo) => void>();
 const listeners = new Set<() => void>();
 export function onAgents(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn); }
 function changed() { listeners.forEach((f) => f()); app.redraw(); }
@@ -379,9 +383,10 @@ const TOOLS: Record<string, (p: Presence, input: Input) => Promise<unknown> | un
     const r = regionOf(input) ?? app.viewport();
     const pad = 24;
     const rr = { x: r.x - pad, y: r.y - pad, w: r.w + pad * 2, h: r.h + pad * 2 };
-    const scale = Math.min(2, 1400 / Math.max(rr.w, rr.h));
+    // JPEG de hasta 1100 px: alcanza para ver y cuesta mucho menos que un PNG grande
+    const scale = Math.min(1.5, 1100 / Math.max(rr.w, rr.h));
     const c = renderRegion(rr, scale);
-    return { image: c.toDataURL('image/png').split(',')[1], region: round(rr), scale: Math.round(scale * 1000) / 1000 };
+    return { image: c.toDataURL('image/jpeg', 0.8).split(',')[1], region: round(rr), scale: Math.round(scale * 1000) / 1000 };
   },
 
   async create(p, input) {
@@ -512,6 +517,14 @@ const TOOLS: Record<string, (p: Presence, input: Input) => Promise<unknown> | un
   },
 };
 
+/** Manda un mensaje del chat de Tiza a una sesión vinculada (le llega por wait_message). */
+export async function sendToAgent(pid: string, text: string) {
+  const a = sessions.get(pid);
+  if (!a) throw new Error('La sesión se desconectó');
+  const res = await fetch(`http://127.0.0.1:${a.port}/message`, { method: 'POST', headers: { 'tiza-token': a.token, 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+  if (!res.ok) throw new Error('No se pudo entregar el mensaje');
+}
+
 export const sayListeners = new Set<(name: string, color: string, text: string) => void>();
 
 function pointToast(p: Presence, msg: string, go: () => void) {
@@ -540,7 +553,12 @@ export function connect(a: AgentInfo) {
   let failures = 0;
   const p = presenceFor(a);
   connectedNames.set(key, p.key);
-  if (!pinned.has(p.key)) toast(`${a.name} se conectó al tablero`);
+  if (a.role !== 'chat') {
+    sessions.set(key, a);
+    toast(`${a.name} se conectó al tablero`);
+    if (a.model) sessionModelListeners.forEach((f) => f(a));
+    changed();
+  }
   (async () => {
     while (!ctl.signal.aborted) {
       try {
@@ -569,6 +587,7 @@ export function connect(a: AgentInfo) {
 
 function drop(pid: string) {
   connected.delete(pid);
+  sessions.delete(pid);
   const name = connectedNames.get(pid);
   connectedNames.delete(pid);
   if (name && !pinned.has(name) && ![...connectedNames.values()].includes(name)) presences.delete(name);
@@ -584,7 +603,15 @@ export function startAgents() {
       const { invoke } = await import('@tauri-apps/api/core');
       const list = await invoke<AgentInfo[]>('list_agents');
       const alive = new Set(list.map((a) => `${a.pid}`));
-      for (const a of list) connect(a);
+      for (const a of list) {
+        const prev = sessions.get(`${a.pid}`);
+        if (prev && (prev.model !== a.model || prev.effort !== a.effort)) {
+          sessions.set(`${a.pid}`, a);
+          if (a.model) sessionModelListeners.forEach((f) => f(a));
+          changed();
+        }
+        connect(a);
+      }
       for (const [k, ctl] of connected) if (!alive.has(k)) { ctl.abort(); drop(k); }
     } catch { /* sin agentes */ }
   };

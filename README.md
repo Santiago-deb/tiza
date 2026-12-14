@@ -32,7 +32,8 @@ claude mcp add tiza -s user -- node ~/.local/share/ar.tiza.app/tiza-mcp.mjs --na
 codex mcp add tiza -- node ~/.local/share/ar.tiza.app/tiza-mcp.mjs --name Codex
 ```
 
-El nombre después de `--name` es el que lleva su cursor. Detalle en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md#asistentes-y-puente-mcp).
+El nombre después de `--name` es el que lleva su cursor. Para charlar con esa sesión desde Tiza, pedile
+"conectate a Tiza y esperá mis mensajes" y elegila en el selector del cuadro de chat: Tiza toma su mismo modelo y esfuerzo. Detalle en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md#asistentes-y-puente-mcp).
 
 ## Próximo
 
