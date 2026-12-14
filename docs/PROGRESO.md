@@ -22,6 +22,8 @@ Registro vivo para retomar. Plan completo: fases 0 a 6.
   defecto + prompt propio: 11 s para dibujar un diagrama y señalar un marco. Selector de modelo (Sonnet, Opus, Fable, Haiku)
   y esfuerzo (bajo → máximo) en el cuadro.
 - Sesiones vinculadas: `wait_message` + `say`; el chat copia modelo y esfuerzo de la sesión de Claude Code conectada.
+- Historial de charlas: buscador (título y contenido), grupos por fecha (Hoy, Ayer, Esta semana…), ★ fijar, renombrar,
+  exportar a Markdown, copiar como texto y borrar con «Deshacer» 6 s (menú ⋮ o clic derecho en cada charla).
 - MCP del usuario renombrado a `--name "Claude Code"` (el del chat se llama "Claude").
 
 **Pendiente**

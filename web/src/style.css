@@ -381,11 +381,20 @@ body.reduce-motion .ai-glow { display: none; }
 .assistant-send { width: 32px; height: 32px; border-radius: 9px; background: #1a1a1a; color: #fff; display: grid; place-items: center; flex: none; }
 body.dark .assistant-send { background: #ececf0; color: #1a1a1a; }
 .assistant-send:hover { filter: brightness(1.25); }
-.chat-history { width: 300px; max-height: 360px; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; }
-.chat-history-title { font-size: 12px; font-weight: 650; color: var(--muted); padding: 6px 8px; }
-.chat-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px; border-radius: 8px; text-align: left; }
-.chat-row:hover { background: var(--hover); }
+.chat-history { width: 340px; display: flex; flex-direction: column; padding: 8px; gap: 6px; }
+.chat-search { height: 34px; border: 1px solid var(--line); border-radius: 9px; padding: 0 10px; background: var(--hover); color: var(--text); font: inherit; font-size: 13px; outline: 0; }
+.chat-search:focus { border-color: var(--accent); background: var(--panel); }
+.chat-list { max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; scrollbar-width: thin; }
+.chat-group { font-size: 11.5px; font-weight: 650; color: var(--muted); padding: 10px 8px 4px; text-transform: uppercase; letter-spacing: .03em; }
+.chat-empty { color: var(--muted); font-size: 13px; padding: 10px 8px; margin: 0; }
+.chat-row { display: flex; align-items: center; border-radius: 9px; }
+.chat-row:hover, .chat-row.current { background: var(--hover); }
+.chat-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px; text-align: left; }
+.chat-more { width: 28px; height: 28px; margin-right: 4px; opacity: 0; color: var(--muted); }
+.chat-row:hover .chat-more, .chat-more:focus-visible { opacity: 1; }
 .chat-row-title { font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-pin { color: #e0a800; }
+.chat-rename { flex: 1; margin: 4px; height: 32px; border: 1px solid var(--accent); border-radius: 8px; padding: 0 8px; font: inherit; font-size: 13px; background: var(--panel); color: var(--text); outline: 0; }
 .chat-row-date { font-size: 11.5px; color: var(--muted); }
 .agent-toast { display: flex; align-items: center; gap: 10px; pointer-events: auto; bottom: 110px; }
 .agent-toast .btn { background: #fff; color: #1a1a1a; padding: 4px 12px; border-radius: 6px; font-weight: 600; }

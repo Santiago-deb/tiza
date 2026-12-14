@@ -44,14 +44,37 @@ const effortLabel = (e: string) => EFFORTS.find(([k]) => k === e)?.[1] ?? e;
 
 // --- charlas guardadas por tablero -----------------------------------------------------------
 interface Msg { who: 'user' | 'agent' | 'info'; text: string; name?: string }
-interface Chat { id: string; title: string; at: number; session?: string; messages: Msg[] }
+interface Chat { id: string; title: string; at: number; session?: string; messages: Msg[]; pinned?: boolean; renamed?: boolean }
 const chatsKey = () => 'tiza.ai.chats.' + app.boardId;
 function loadChats(): Chat[] { try { return JSON.parse(localStorage.getItem(chatsKey()) ?? '[]'); } catch { return []; } }
+/** Guarda la lista: las fijadas siempre; de las demás, las 60 más recientes. */
+function storeChats(all: Chat[]) {
+  all.sort((a, b) => b.at - a.at);
+  const keep = [...all.filter((c) => c.pinned), ...all.filter((c) => !c.pinned).slice(0, 60)];
+  localStorage.setItem(chatsKey(), JSON.stringify(keep));
+}
 function saveChat(c: Chat) {
   if (!c.messages.length) return;
-  const all = loadChats().filter((x) => x.id !== c.id);
-  all.unshift(c);
-  localStorage.setItem(chatsKey(), JSON.stringify(all.slice(0, 40)));
+  const old = loadChats().find((x) => x.id === c.id);
+  if (old) { c.pinned = old.pinned; if (old.renamed) { c.title = old.title; c.renamed = true; } }
+  storeChats([c, ...loadChats().filter((x) => x.id !== c.id)]);
+}
+function patchChat(id: string, patch: Partial<Chat>) {
+  const all = loadChats();
+  const c = all.find((x) => x.id === id);
+  if (!c) return;
+  Object.assign(c, patch);
+  if (chat.id === id) Object.assign(chat, patch);
+  localStorage.setItem(chatsKey(), JSON.stringify(all)); // sin reordenar: fijar o renombrar no la sube
+}
+function chatMarkdown(c: Chat) {
+  const lines = [`# ${c.title || 'Charla'}`, '', `_${new Date(c.at).toLocaleString()} · tablero «${app.board.title}»_`, ''];
+  for (const m of c.messages) {
+    if (m.who === 'user') lines.push('**Vos:**', '', m.text, '');
+    else if (m.who === 'agent') lines.push(`**${m.name ?? 'Claude'}:**`, '', m.text, '');
+    else lines.push(`> ${m.text.replace(/\n/g, '\n> ')}`, '');
+  }
+  return lines.join('\n');
 }
 const newChat = (): Chat => ({ id: Math.random().toString(36).slice(2, 10), title: '', at: Date.now(), messages: [] });
 
@@ -195,16 +218,104 @@ function openWhoMenu() {
   popover(who, menu(items), 'top-start');
 }
 
+// --- historial: buscar, fijar, renombrar, exportar y borrar ------------------------------------
+const norm = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function whenGroup(at: number) {
+  const d = new Date(at), now = new Date();
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = (day(now) - day(d)) / 864e5;
+  return diff < 1 ? 'Hoy' : diff < 2 ? 'Ayer' : diff < 7 ? 'Esta semana' : diff < 31 ? 'Este mes' : 'Antes';
+}
+
 function showHistory() {
-  const list = loadChats();
-  const panel = h('div.chat-history', {}, h('div.chat-history-title', {}, 'Charlas de este tablero'));
-  if (!list.length) panel.append(h('p.muted', {}, 'Todavía no hay charlas guardadas.'));
-  for (const c of list) {
-    const row = h('button.chat-row', {}, h('span.chat-row-title', {}, c.title || '(sin título)'), h('span.chat-row-date', {}, new Date(c.at).toLocaleString()));
-    row.addEventListener('click', () => { openChat(c); closePopovers(); });
-    panel.append(row);
-  }
+  const search = h('input.chat-search', { type: 'search', placeholder: 'Buscar en las charlas', 'aria-label': 'Buscar en las charlas' }) as HTMLInputElement;
+  const list = h('div.chat-list');
+  const panel = h('div.chat-history', {}, search, list);
+  const draw = () => {
+    const q = norm(search.value.trim());
+    const all = loadChats().filter((c) => !q || norm(c.title).includes(q) || c.messages.some((m) => norm(m.text).includes(q)));
+    list.replaceChildren();
+    if (!all.length) { list.append(h('p.chat-empty', {}, q ? 'Nada coincide.' : 'Todavía no hay charlas en este tablero.')); return; }
+    let group = '';
+    for (const c of [...all.filter((x) => x.pinned), ...all.filter((x) => !x.pinned)]) {
+      const g = c.pinned ? 'Fijadas' : whenGroup(c.at);
+      if (g !== group) { group = g; list.append(h('div.chat-group', {}, g)); }
+      list.append(row(c, draw));
+    }
+  };
+  search.addEventListener('input', draw);
+  search.addEventListener('keydown', (ev) => ev.stopPropagation());
+  draw();
   popover(card.querySelector<HTMLElement>('.assistant-history')!, panel, 'top-end');
+  setTimeout(() => search.focus(), 30);
+}
+
+function row(c: Chat, redraw: () => void) {
+  const title = h('span.chat-row-title', {}, c.pinned ? h('span.chat-pin', {}, '★ ') : '', c.title || '(sin título)');
+  const meta = h('span.chat-row-date', {}, `${new Date(c.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })} · ${c.messages.length} mensajes`);
+  const open = h('button.chat-row-main', {}, title, meta);
+  const more = h('button.icon-btn.chat-more', { 'data-tip': 'Opciones', 'aria-label': 'Opciones de la charla' }, icon('ellipsis', 16));
+  const el = h('div.chat-row' + (c.id === chat.id ? '.current' : ''), {}, open, more);
+  open.addEventListener('click', () => { openChat(c); closePopovers(); });
+  const options = () => {
+    const items: MenuItem[] = [
+      { label: 'Abrir', icon: 'open', action: () => { openChat(c); closePopovers(); } },
+      { label: c.pinned ? 'Quitar de fijadas' : 'Fijar arriba', icon: 'starred', keepOpen: true, action: () => { patchChat(c.id, { pinned: !c.pinned }); closePopovers(1); redraw(); } },
+      { label: 'Renombrar', icon: 'edit', keepOpen: true, action: () => { closePopovers(1); rename(el, c, redraw); } },
+      { label: 'Exportar a Markdown', icon: 'download', action: async () => {
+        closePopovers();
+        const { saveAs } = await import('../storage');
+        const name = (c.title || 'charla').replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 50) || 'charla';
+        if (await saveAs(name + '.md', chatMarkdown(c), 'md', 'Markdown')) toast('Charla exportada');
+      } },
+      { label: 'Copiar como texto', icon: 'copy', action: () => { navigator.clipboard.writeText(chatMarkdown(c)); toast('Charla copiada'); closePopovers(); } },
+      { separator: true },
+      { label: 'Borrar', icon: 'trash', keepOpen: true, action: () => { closePopovers(1); remove(c, redraw); } },
+    ];
+    popover(more, menu(items, 1), 'right-start', 1);
+  };
+  more.addEventListener('click', (ev) => { ev.stopPropagation(); options(); });
+  el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); options(); });
+  return el;
+}
+
+function rename(el: HTMLElement, c: Chat, redraw: () => void) {
+  const field = h('input.chat-rename', { value: c.title || '', 'aria-label': 'Nombre de la charla' }) as HTMLInputElement;
+  el.querySelector('.chat-row-main')!.replaceWith(field);
+  field.focus();
+  field.select();
+  let done = false;
+  const finish = (ok: boolean) => {
+    if (done) return;
+    done = true;
+    const t = field.value.trim();
+    if (ok && t) patchChat(c.id, { title: t.slice(0, 80), renamed: true });
+    redraw();
+  };
+  field.addEventListener('keydown', (ev) => { ev.stopPropagation(); if (ev.key === 'Enter') finish(true); if (ev.key === 'Escape') { ev.preventDefault(); finish(false); } });
+  field.addEventListener('blur', () => finish(true));
+}
+
+function remove(c: Chat, redraw: () => void) {
+  const before = loadChats();
+  localStorage.setItem(chatsKey(), JSON.stringify(before.filter((x) => x.id !== c.id)));
+  const wasCurrent = chat.id === c.id;
+  if (wasCurrent) resetChat();
+  redraw();
+  // aviso con "Deshacer" durante 6 s
+  const t = h('div.toast.agent-toast', {}, h('span', {}, 'Charla borrada'));
+  const undo = h('button.btn', {}, 'Deshacer');
+  undo.addEventListener('click', () => {
+    localStorage.setItem(chatsKey(), JSON.stringify(before));
+    if (wasCurrent) openChat(c);
+    t.remove();
+    redraw();
+  });
+  t.append(undo);
+  document.body.append(t);
+  requestAnimationFrame(() => t.classList.add('show'));
+  setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 6000);
 }
 
 function openChat(c: Chat) {
