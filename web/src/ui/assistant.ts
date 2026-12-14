@@ -125,7 +125,7 @@ export function toggleAssistant(open = !wrap.classList.contains('open')) {
     void glow.offsetWidth; // reinicia la animación
     glow.classList.add('play');
     setTimeout(() => input.focus(), 120);
-  } else { selection.clear(); closePopovers(); }
+  } else { selection.clear(); closePopovers(); input.blur(); }
 }
 
 function setCollapsed(v: boolean) {
@@ -371,7 +371,7 @@ function resetChat() {
   status = null;
   log.replaceChildren();
   wrap.classList.remove('has-log');
-  input.focus();
+  if (wrap.classList.contains('open')) input.focus(); // cerrado no: se comería los atajos del tablero
 }
 
 // --- enviar -----------------------------------------------------------------------------------

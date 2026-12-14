@@ -17,6 +17,7 @@ Registro vivo para retomar. Plan completo: fases 0 a 6.
 - Tema oscuro: el tablero también se oscurece (fondo «Automático (según el tema)», salvo que se haya elegido uno). Textos, líneas
   y trazos negros se dibujan claros solo en pantalla (`inkOn` en `render.ts`); sobre notas, marcos y formas claras siguen negros.
   PDF, PNG y lo que ve el agente salen en claro. La captura del README ya no está retocada.
+- Corregido: al abrir Tiza el foco quedaba en el chat cerrado y los atajos no andaban hasta el primer clic.
 - Detectado, sin corregir: los conectores en codo unidos a un rombo u óvalo pueden arrancar separados de la forma.
 
 ## 2026-12-13 — Fase 4: asistente y puente MCP
