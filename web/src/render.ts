@@ -66,7 +66,7 @@ export function autoSize(e: El, maxW: number, maxH: number): number {
     const f = fontOf(e, size);
     const lines = wrap(listify(e, text), f, maxW);
     // que ninguna palabra quede cortada al medio ("Compr / ar")
-    if (lines.length * size * lh <= maxH && lines.every((l) => textWidth(l, f) <= maxW + 1) && words.every((w) => textWidth(w, f) <= maxW + 1)) break;
+    if (lines.length * size * lh <= maxH && lines.every((l) => textWidth(l, f) <= maxW) && words.every((w) => textWidth(w, f) <= maxW)) break;
     size -= size > 20 ? 2 : 1;
   }
   if (autoCache.size > 30000) autoCache.clear();

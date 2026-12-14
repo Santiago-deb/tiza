@@ -538,7 +538,8 @@ const TOOLS: Record<string, (p: Presence, input: Input) => Promise<unknown> | un
 
   say(p, input) {
     const text = str(input.text) ?? '';
-    p.bubble = text;
+    // con el chat abierto el texto ya se lee ahí; el globo no dibuja Markdown, así que va limpio
+    p.bubble = document.body.classList.contains('assistant-open') ? '' : text.replace(/\*\*|__|`|^#+ /gm, '').replace(/\n{2,}/g, '\n');
     p.bubbleUntil = Date.now() + Math.min(12000, 3000 + text.length * 60);
     p.busyUntil = Math.max(p.busyUntil, Date.now() + 1200);
     sayListeners.forEach((f) => f(p.name, p.color, text));

@@ -1,60 +1,169 @@
-# Tiza
+<p align="center">
+  <img src="web/public/logo.svg" alt="" width="88">
+</p>
+<h1 align="center">Tiza</h1>
+<p align="center">
+  Pizarra infinita <b>liviana, sin conexión y libre</b>.<br>
+  Notas, diagramas y dibujos, con Claude Code trabajando al lado tuyo en el mismo tablero.
+</p>
+<p align="center">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-1a1a1a?logo=rust&logoColor=white">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri_2-24c8db?logo=tauri&logoColor=white">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white">
+  <img alt="Licencia MIT" src="https://img.shields.io/badge/licencia-MIT-2ec56b">
+</p>
 
-Pizarra infinita **liviana, sin conexión y libre** para tomar notas, hacer diagramas y pensar en grande.
-Escritorio (Linux y Windows) con núcleo en Rust; la misma interfaz va a funcionar en la web.
+![Un tablero de Tiza con notas, un diagrama de flujo, tareas por columna y trazos a mano](docs/capturas/tablero.png)
 
-<img src="web/public/logo.svg" alt="Logo de Tiza" width="96">
+- **Sin cuenta y sin internet.** Los tableros se guardan en tu computadora.
+- **Liviana.** El programa pesa 5,6 MB.
+- **Tuya.** Código abierto, y cada tablero se exporta a un archivo `.tiza`.
 
-## Qué hace hoy (v0.2)
+[Claude Code en el tablero](#claude-code-en-el-tablero) · [Qué trae](#qué-trae) · [Atajos](#atajos) · [Instalar](#instalar) · [Desarrollo](#desarrollo)
 
-- Lienzo infinito con grilla (líneas o puntos), zoom con rueda o trackpad, minimapa.
-- Notas adhesivas (16 colores, modo *Pila*), textos, 16 formas, líneas, flechas y conectores (rectos, en codo, curvos) que siguen a las formas.
-- Lápiz, resaltador, **dibujo inteligente** (convierte el trazo en línea recta, círculo, rectángulo, rombo o triángulo — algoritmo en Rust compilado a WebAssembly de 21 KB), borrador, borrador de precisión y lazo.
-- Marcos (A4, Carta, 16:9, 4:3, 1:1, celular, tablet, escritorio) y modo presentación.
-- Comentarios, emojis, reacciones, puntero láser, temporizador.
-- Ctrl+V pega imágenes (también PNG transparentes), **PDF** (una imagen por página), texto o listas (una nota por línea). También arrastrar y soltar.
-- Plantillas: diagrama, tabla, línea de tiempo, kanban, documento, diapositivas, lluvia de ideas, retro, mapa mental, apuntes Cornell, semana, FODA.
-- Exporta PDF (una página por marco, sin librerías), PNG, Markdown, CSV y copia `.tiza`.
-- Guardado automático en el equipo, **historial de versiones** (cada 10 min, hasta 60), deshacer/rehacer ilimitado.
-- Todos los atajos de teclado habituales (Ctrl+K paleta de comandos, Ctrl+F buscar…). Tema oscuro.
-- **Asistente con IA** (botón ✦): un cuadro de chat abajo al centro; le preguntás a Claude y responde dibujando en el tablero,
-  señalando dónde está algo o con texto. Su cursor (con su nombre y color) te acompaña y mira lo que hacés.
-- **Puente MCP** (`mcp/tiza-mcp.mjs`, sin dependencias): cualquier agente — Claude Code, Codex, otros — se conecta al tablero
-  abierto con su propio cursor y 13 herramientas: ver, buscar, capturar, crear, editar, borrar, señalar, seleccionar,
-  historial (deshacer, rehacer, restaurar versiones) y lo que hizo el usuario.
+## Claude Code en el tablero
 
-## Conectar un agente
+Le pedís algo y lo dibuja delante tuyo, con su propio cursor:
 
-Con Tiza abierta (la app copia el puente a su carpeta de datos, en Linux `~/.local/share/ar.tiza.app/`):
+![Claude Code lee las notas de un viaje, dibuja un plan de cuatro pasos y señala por dónde empezar](docs/capturas/claude-code.gif)
+
+<sub>Grabación real: Claude Code con Sonnet 5.5, 18 segundos de punta a punta.</sub>
+
+Hay dos formas de usarlo. Las dos necesitan [Claude Code](https://claude.com/claude-code) y Node 18 o más nuevo.
+
+### El chat de Tiza
+
+El botón ✦ abre un cuadro de chat abajo al centro. No hay que configurar nada: usa el Claude Code que ya tenés instalado.
+
+- Contesta con texto, dibujando, o señalando dónde está algo.
+- Elegís el modelo (Sonnet, Opus, Fable o Haiku) y cuánto piensa.
+- Cada tablero guarda sus charlas: se pueden buscar, fijar, renombrar, exportar y borrar.
+
+### Tu sesión de la terminal
+
+Conectás una sesión de Claude Code que ya tiene el contexto de tu proyecto:
+
+1. Abrí Tiza una vez, para que copie el puente a su carpeta, y registralo:
+
+   ```sh
+   claude mcp add tiza -s user -- node ~/.local/share/ar.tiza.app/tiza-mcp.mjs --name "Claude Code"
+   ```
+
+2. Abrí una sesión nueva de Claude Code y decile: *"conectate a Tiza y esperá mis mensajes"*.
+3. En el chat de Tiza, tocá el nombre de arriba a la izquierda y elegí **Claude Code · sesión vinculada**.
+
+![El chat de Tiza con la respuesta de Claude Code y su cursor señalando una nota](docs/capturas/asistente.png)
+
+Su cursor aparece recién cuando se lo pedís, y se va si le decís que se desconecte o tras 10 minutos sin uso.
+Todo lo que dibuja se deshace con <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
+
+<details>
+<summary><b>Otros agentes y cómo funciona</b></summary>
+
+El puente es un servidor [MCP](https://modelcontextprotocol.io) de un solo archivo y sin dependencias
+([`mcp/tiza-mcp.mjs`](mcp/tiza-mcp.mjs)). Sirve para cualquier agente que hable MCP; con Codex:
 
 ```sh
-claude mcp add tiza -s user -- node ~/.local/share/ar.tiza.app/tiza-mcp.mjs --name Claude
 codex mcp add tiza -- node ~/.local/share/ar.tiza.app/tiza-mcp.mjs --name Codex
 ```
 
-El nombre después de `--name` es el que lleva su cursor. Para charlar con esa sesión desde Tiza, pedile
-"conectate a Tiza y esperá mis mensajes" y elegila en el selector del cuadro de chat: Tiza toma su mismo modelo y esfuerzo. Detalle en [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md#asistentes-y-puente-mcp).
+Lo que va después de `--name` es el nombre que lleva su cursor. En **Vincular una sesión de Claude Code…**, dentro del chat,
+están los comandos con la ruta exacta de tu equipo.
 
-## Próximo
+| Para | Herramientas |
+|---|---|
+| Ver | `board_overview` `list_elements` `get_elements` `find` `screenshot` |
+| Dibujar | `create` `update` `delete` `history` |
+| Mostrarte algo | `point_at` `select` `say` |
+| Seguirte | `user_activity` `wait_message` `disconnect` |
 
-Copia en Google Drive (fase 3) · salas en vivo y versión web en Firebase (fase 5) · formatos avanzados (fase 6).
-El detalle está en [docs/PROGRESO.md](docs/PROGRESO.md).
+El puente solo escucha en `127.0.0.1` y pide un token aleatorio. Lo que el agente lee del tablero sí viaja a su proveedor
+(Anthropic, OpenAI…), como cualquier otra charla con él. Más detalle en
+[docs/ARQUITECTURA.md](docs/ARQUITECTURA.md#asistentes-y-puente-mcp).
 
-## Compilar
+</details>
 
-Requisitos: Rust estable (`rustup target add wasm32-unknown-unknown`), Node 20+, y en Linux las dependencias de Tauri (`webkit2gtk-4.1`).
+## Qué trae
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/capturas/dibujo.png" alt="Un paisaje dibujado a mano con el menú del lápiz abierto"></td>
+    <td width="50%"><img src="docs/capturas/plantillas.png" alt="El panel de plantillas junto a un mapa mental"></td>
+  </tr>
+  <tr>
+    <td><b>Dibujo.</b> Lápiz, resaltador, lazo y dos borradores. El dibujo inteligente convierte el trazo en una recta, un círculo, un rectángulo, un rombo o un triángulo.</td>
+    <td><b>12 plantillas.</b> Mapa mental, kanban, lluvia de ideas, apuntes Cornell, FODA, línea de tiempo, retrospectiva y más.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/capturas/oscuro.png" alt="El tema oscuro con la paleta de comandos abierta"></td>
+    <td><img src="docs/capturas/modelo.png" alt="El chat con el menú para elegir modelo y cuánto piensa"></td>
+  </tr>
+  <tr>
+    <td><b>Tema oscuro y paleta de comandos.</b> Con <kbd>Ctrl</kbd>+<kbd>K</kbd> llegás a las funciones sin soltar el teclado.</td>
+    <td><b>Asistente a tu medida.</b> Elegís el modelo y cuánto piensa: rápido para dibujar, a fondo para pensar.</td>
+  </tr>
+</table>
+
+- **Notas y diagramas:** notas de 16 colores, 16 formas, y conectores rectos, en codo o curvos que siguen a las formas cuando las movés.
+- **Pegar y arrastrar:** imágenes, PDF (una imagen por página), texto y listas (una nota por línea).
+- **Presentar:** marcos con tamaños A4, 16:9, celular y otros, puntero láser y temporizador.
+- **Exportar:** PDF, PNG, Markdown, CSV y `.tiza`.
+- **No perder nada:** guardado automático, deshacer sin límite e historial de versiones cada 10 minutos.
+- **Ubicarte:** minimapa, búsqueda, comentarios y zoom hasta 2000 %.
+
+## Atajos
+
+| Tecla | Hace | Tecla | Hace |
+|---|---|---|---|
+| <kbd>V</kbd> | Seleccionar; otra vez, mano | <kbd>Ctrl</kbd>+<kbd>K</kbd> | Paleta de comandos |
+| <kbd>N</kbd> | Nota adhesiva | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Buscar en el tablero |
+| <kbd>T</kbd> | Texto | <kbd>Ctrl</kbd>+<kbd>D</kbd> | Duplicar |
+| <kbd>R</kbd> <kbd>O</kbd> <kbd>L</kbd> | Rectángulo, óvalo, flecha | <kbd>Ctrl</kbd>+<kbd>G</kbd> | Agrupar |
+| <kbd>P</kbd> | Lápiz; otra vez, su menú | <kbd>Alt</kbd>+<kbd>1</kbd> | Ver todo el tablero |
+| <kbd>Shift</kbd>+<kbd>P</kbd> | Resaltador | <kbd>M</kbd> | Minimapa |
+| <kbd>E</kbd> | Borrador | <kbd>G</kbd> | Grilla |
+| <kbd>F</kbd> | Marco | <kbd>Shift</kbd> al dibujar | Líneas rectas |
+
+La lista completa está en el botón **?** de la app.
+
+## Instalar
+
+Todavía no hay instaladores para descargar: se compila desde el código. Hace falta
+[Rust](https://rustup.rs), Node 20 o más nuevo y las
+[dependencias de Tauri](https://v2.tauri.app/start/prerequisites/) de tu sistema.
 
 ```sh
+git clone https://github.com/Santiago-deb/tiza && cd tiza
+rustup target add wasm32-unknown-unknown
 npm install && npm --prefix web install
-npm run dev          # app de escritorio en modo desarrollo
-npm run build        # instaladores (deb, AppImage; en Windows msi/exe)
-npm run web          # solo la interfaz en el navegador (guarda en IndexedDB)
-cargo test --workspace
+npx tauri build --no-bundle
 ```
 
-En Linux, `scripts/instalar-linux.sh` instala la app compilada en tu usuario (logo y acceso en el lanzador, sin sudo).
-Los instaladores de Windows se generan en GitHub Actions.
+En Linux, `scripts/instalar-linux.sh` la deja en el menú de aplicaciones, sin sudo. Se desarrolla y se usa en Linux;
+el código está preparado para Windows, pero todavía no se probó ahí.
+
+## Desarrollo
+
+```sh
+npm run dev              # app de escritorio en modo desarrollo
+npm run web              # solo la interfaz, en el navegador
+npm run build            # instaladores de tu sistema
+cargo test --workspace   # pruebas del núcleo
+```
+
+| Carpeta | Qué hay |
+|---|---|
+| [`crates/`](crates) | Núcleo en Rust: modelo del tablero, formato `.tiza` y reconocimiento de trazos (también compilado a WebAssembly) |
+| [`src-tauri/`](src-tauri) | App de escritorio: archivos, historial y conexión con los agentes |
+| [`web/`](web) | Interfaz en TypeScript sobre Canvas 2D, sin framework |
+| [`mcp/`](mcp) | Puente MCP |
+| [`docs/`](docs) | [Arquitectura](docs/ARQUITECTURA.md), [registro de avances](docs/PROGRESO.md) e [investigación](docs/INVESTIGACION.md) |
+
+El tablero es un documento [Yjs](https://yjs.dev) (CRDT), así que dos copias editadas por separado se pueden unir sin pisarse.
+Las capturas de esta página se regeneran con `web/tests/capturas.mjs` y `web/tests/capturas-agente.mjs`.
+
+**Lo que sigue:** copia en Google Drive, versión web y salas para dibujar con amigos.
 
 ## Licencia
 
-MIT.
+[MIT](LICENSE)
