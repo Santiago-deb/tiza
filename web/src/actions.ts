@@ -9,10 +9,11 @@ import { toast } from './ui/dom';
 const CLIP_PREFIX = 'tiza/v1:';
 let internalClip: { els: El[]; assets: Record<string, number[]> } | null = null;
 
-export function undo() { app.board.undo.undo(); app.redraw(); }
-export function redo() { app.board.undo.redo(); app.redraw(); }
+export function undo() { app.settle(); app.board.undo.undo(); app.redraw(); }
+export function redo() { app.settle(); app.board.undo.redo(); app.redraw(); }
 
 export function deleteSelection() {
+  app.settle();
   const ids = app.selected().filter((e) => !e.locked).map((e) => e.id);
   if (!ids.length) return;
   app.board.remove(ids);
@@ -22,6 +23,7 @@ export function deleteSelection() {
 export function selectAll() { app.select(app.board.all().map((e) => e.id)); }
 
 export function duplicateSelection() {
+  app.settle();
   const ids = [...app.sel];
   if (ids.length) app.select(duplicate(ids, 20));
 }
@@ -35,6 +37,7 @@ function serializeSelection() {
 
 export async function copySelection() {
   if (!app.sel.size) return;
+  app.settle();
   internalClip = serializeSelection();
   const plain = internalClip.els.map((e) => e.text).filter(Boolean).join('\n');
   try {
@@ -156,6 +159,7 @@ export function createFrameAroundSelection() {
 
 /** Mover la selección con flechas, o la cámara si no hay nada. */
 export function nudge(dx: number, dy: number) {
+  app.settle();
   const sel = app.selected().filter((e) => !e.locked);
   if (!sel.length) { app.pan(-dx * 4, -dy * 4); return; }
   const step = 1 / app.cam.zoom;
@@ -215,6 +219,7 @@ export function editSelection(initial?: string) {
 }
 
 export function changeSize(factor: number) {
+  app.settle();
   app.board.transact(() => app.selected().forEach((e) => {
     if (e.locked || e.type === 'line') return;
     const cx = e.x + e.w / 2, cy = e.y + e.h / 2;

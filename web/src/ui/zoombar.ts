@@ -2,7 +2,7 @@
 import { app } from '../app';
 import { zoomToSelection } from '../actions';
 import { bounds, unionRect } from '../model';
-import { drawBoard } from '../render';
+import { drawBoard, imagesVersion } from '../render';
 import { h, icon, iconButton } from './dom';
 import { menu, togglePopover } from './menu';
 import { gridItems, toggleFullscreen } from './topbar';
@@ -49,7 +49,8 @@ function howTo() {
 }
 
 function sync() {
-  pct.textContent = Math.round(app.cam.zoom * 100) + '%';
+  const t = Math.round(app.cam.zoom * 100) + '%';
+  if (pct.textContent !== t) pct.textContent = t;
 }
 app.on('camera', sync);
 
@@ -58,25 +59,46 @@ const mini = h('canvas.minimap') as HTMLCanvasElement;
 const mctx = mini.getContext('2d')!;
 let miniTimer = 0;
 
-function drawMini() {
-  mini.style.display = app.settings.minimap ? '' : 'none';
-  if (!app.settings.minimap) return;
-  const W = 220, H = 150, dpr = devicePixelRatio || 1;
-  mini.width = W * dpr; mini.height = H * dpr;
+// La miniatura se guarda y solo se rehace si cambió el tablero; el recuadro de la vista se dibuja encima en cada cuadro.
+const photo = document.createElement('canvas').getContext('2d')!;
+const W = 220, H = 150;
+let photoKey = '', photoOf: unknown = null, photoAt = 0;
+let place = { s: 1, ox: 0, oy: 0 };
+
+function takePhoto(dpr: number) {
+  photo.canvas.width = mini.width; photo.canvas.height = mini.height;
   const content = unionRect(app.board.all().map((e) => bounds(app.board, e)));
-  const view = app.viewport();
   // zona fija del mundo (contenido + margen, mínimo 4000×2700): el recuadro de la vista crece y se achica con el zoom
   const cx = content ? content.x + content.w / 2 : 0, cy = content ? content.y + content.h / 2 : 0;
   const base = { x: cx - 2000, y: cy - 1350, w: 4000, h: 2700 };
   const pad = content ? Math.max(content.w, content.h) * 0.15 : 0;
   const r = unionRect(content ? [base, { x: content.x - pad, y: content.y - pad, w: content.w + pad * 2, h: content.h + pad * 2 }] : [base])!;
   const s = Math.min(W / r.w, H / r.h) * 0.9;
-  const ox = (W - r.w * s) / 2 - r.x * s, oy = (H - r.h * s) / 2 - r.y * s;
-  mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  mctx.fillStyle = app.bg;
-  mctx.fillRect(0, 0, W, H);
-  mctx.setTransform(dpr * s, 0, 0, dpr * s, ox * dpr, oy * dpr);
-  drawBoard(mctx, app.board, null, s, undefined, undefined, false);
+  place = { s, ox: (W - r.w * s) / 2 - r.x * s, oy: (H - r.h * s) / 2 - r.y * s };
+  photo.setTransform(dpr, 0, 0, dpr, 0, 0);
+  photo.fillStyle = app.bg;
+  photo.fillRect(0, 0, W, H);
+  photo.setTransform(dpr * s, 0, 0, dpr * s, place.ox * dpr, place.oy * dpr);
+  drawBoard(photo, app.board, null, s, undefined, undefined, false);
+}
+
+function drawMini() {
+  const on = app.settings.minimap, dpr = devicePixelRatio || 1;
+  mini.style.display = on ? '' : 'none';
+  if (!on) return;
+  if (mini.width !== Math.floor(W * dpr)) { mini.width = W * dpr; mini.height = H * dpr; }
+  const b = app.board;
+  const key = [b.version, b.assetsVersion, app.bg, app.settings.comments, app.editing, imagesVersion, dpr].join('|');
+  if (key !== photoKey || b !== photoOf) {
+    // con el tablero cambiando sin parar (un arrastre), como mucho cada 150 ms
+    const left = photoAt + 150 - performance.now();
+    clearTimeout(miniTimer);
+    if (left > 0 && b === photoOf) miniTimer = window.setTimeout(drawMini, left);
+    else { takePhoto(dpr); photoKey = key; photoOf = b; photoAt = performance.now(); }
+  }
+  const view = app.viewport(), { s, ox, oy } = place;
+  mctx.setTransform(1, 0, 0, 1, 0, 0);
+  mctx.drawImage(photo.canvas, 0, 0);
   mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   mctx.save();
   mctx.beginPath();
@@ -88,13 +110,11 @@ function drawMini() {
   mctx.fillRect(view.x * s + ox, view.y * s + oy, view.w * s, view.h * s);
   mctx.strokeRect(view.x * s + ox, view.y * s + oy, view.w * s, view.h * s);
   mctx.restore();
-  mini.dataset.s = String(s); mini.dataset.ox = String(ox); mini.dataset.oy = String(oy);
 }
-app.on('render', () => { clearTimeout(miniTimer); miniTimer = window.setTimeout(drawMini, 60); });
+app.on('render', drawMini);
 app.on('settings', drawMini);
-app.on('camera', () => { clearTimeout(miniTimer); miniTimer = window.setTimeout(drawMini, 30); });
 const jump = (ev: PointerEvent) => {
-  const s = Number(mini.dataset.s), ox = Number(mini.dataset.ox), oy = Number(mini.dataset.oy);
+  const { s, ox, oy } = place;
   const r = mini.getBoundingClientRect();
   const wx = (ev.clientX - r.left - ox) / s, wy = (ev.clientY - r.top - oy) / s;
   app.cam.x = wx - innerWidth / 2 / app.cam.zoom;

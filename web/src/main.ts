@@ -4,6 +4,7 @@ import { app } from './app';
 import { canvas } from './canvas';
 import './io';
 import './keys';
+import { checkPhoto, stats } from './photo';
 import { startup } from './session';
 import { mountContextBar } from './ui/contextbar';
 import { mountToolbar } from './ui/toolbar';
@@ -34,4 +35,4 @@ startup().catch((e) => {
 });
 
 // para pruebas desde la consola
-(window as unknown as { tiza: typeof app }).tiza = app;
+Object.assign(window, { tiza: app, tizaTest: { checkPhoto, stats } });

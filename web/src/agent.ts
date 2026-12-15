@@ -59,8 +59,9 @@ function changed() { listeners.forEach((f) => f()); app.redraw(); }
 // Puntero del usuario (para seguirlo) y registro de actividad
 // ---------------------------------------------------------------------------------------------
 let userPointer: [number, number] = [innerWidth / 2, innerHeight / 2];
-document.addEventListener('pointermove', (ev) => { userPointer = [ev.clientX, ev.clientY]; if (presences.size) app.redraw(); }, { passive: true });
+document.addEventListener('pointermove', (ev) => { userPointer = [ev.clientX, ev.clientY]; if ([...presences.values()].some((p) => !idle(p))) app.redraw(); }, { passive: true });
 
+app.agentActing = () => acting > 0;
 let acting = 0; // > 0 mientras un agente modifica el tablero (no cuenta como actividad del usuario)
 const activity: string[] = [];
 function note(s: string) { activity.push(`${new Date().toLocaleTimeString()} ${s}`); if (activity.length > 80) activity.shift(); }
@@ -168,8 +169,14 @@ app.on('render', () => {
     drawCursor(ctx, p);
   }
   ctx.restore();
-  if (moving || pulses.length || [...presences.values()].some((p) => p.bubbleUntil > Date.now())) app.redraw();
+  if (moving || pulses.length) { app.redraw(); return; }
+  // quietos: un cuadro más recién cuando venza un globo, un cursor deje de trabajar o se esconda por inactivo
+  const t = Date.now();
+  const next = Math.min(...[...presences.values()].flatMap((p) => [p.bubbleUntil, p.busyUntil, p.seen + 10 * 60e3]).filter((x) => x > t));
+  clearTimeout(wake);
+  if (isFinite(next)) wake = window.setTimeout(() => app.redraw(), next - t + 20);
 });
+let wake = 0;
 
 const LABEL_FONT = '600 12px system-ui, "Noto Sans", sans-serif';
 const BUBBLE_FONT = '13px system-ui, "Noto Sans", sans-serif';
@@ -351,9 +358,8 @@ async function asAgent<T>(fn: () => Promise<T> | T): Promise<T> {
   acting++;
   const um = app.board.undo;
   um.stopCapturing();
-  const prev = um.captureTimeout;
   um.captureTimeout = 1e9; // toda la llamada = una sola entrada de deshacer
-  try { return await fn(); } finally { um.captureTimeout = prev; um.stopCapturing(); setTimeout(() => acting--, 0); }
+  try { return await fn(); } finally { if (!app.grouping) um.captureTimeout = 450; um.stopCapturing(); setTimeout(() => acting--, 0); }
 }
 
 const TOOLS: Record<string, (p: Presence, input: Input) => Promise<unknown> | unknown> = {
@@ -512,6 +518,7 @@ const TOOLS: Record<string, (p: Presence, input: Input) => Promise<unknown> | un
   async history(_p, input) {
     const action = str(input.action);
     if (action === 'undo' || action === 'redo') {
+      app.settle();
       const ok = await asAgent(() => (action === 'undo' ? app.board.undo.undo() : app.board.undo.redo()) !== null);
       app.redraw();
       return { ok, note: ok ? undefined : 'no había nada para ' + (action === 'undo' ? 'deshacer' : 'rehacer') };

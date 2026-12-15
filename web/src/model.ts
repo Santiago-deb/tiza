@@ -61,6 +61,21 @@ export function uid(): string {
   return Array.from(a, (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
 }
 
+/** ¿Tapa lo que tiene debajo? (decide si la tinta de encima se aclara en el tema oscuro) */
+export const opaque = (e: El) => e.type === 'sticky' || e.type === 'frame' || e.type === 'image'
+  || ((e.type === 'shape' || e.type === 'text') && !!e.fill && e.fill !== 'transparent' && (e.fillOpacity ?? 1) > 0.5);
+
+let nextSurface = 1;
+
+function patched(e: El, p: Partial<El>): El {
+  const n = { ...e, ...p } as El & Record<string, unknown>;
+  for (const k of Object.keys(p)) if (n[k] === undefined) delete n[k];
+  return n;
+}
+
+/** Lo mínimo para calcular geometría: el tablero o una versión anterior de algunos elementos. */
+export interface Lookup { get(id: string): El | undefined }
+
 export class Board {
   doc = new Y.Doc();
   meta = this.doc.getMap<unknown>('meta');
@@ -69,20 +84,73 @@ export class Board {
   undo: Y.UndoManager;
   private cache = new Map<string, El>();
   private sorted: El[] | null = null;
+  private index = new Map<string, number>(); // id → lugar en `sorted`
+  private previews = new Map<string, Partial<El>>();
+  /** Sube con cada cambio visible del contenido (también con las vistas previas). */
+  version = 0;
+  /** Sube solo si cambió algo que puede tapar el fondo. Es única entre tableros: sirve de clave de caché. */
+  surfaceVersion = nextSurface++;
+  /** Lo que cambió desde el último dibujado: id → cómo era antes (undefined = no existía). Lo vacía el lienzo. */
+  touched = new Map<string, El | undefined>();
 
   constructor() {
     this.undo = new Y.UndoManager([this.elements, this.assets], { trackedOrigins: new Set([LOCAL]), captureTimeout: 450 });
     this.elements.observeDeep((events) => {
       for (const ev of events) {
         if (ev.target === this.elements) {
-          for (const k of ev.changes.keys.keys()) this.cache.delete(k);
+          for (const k of ev.changes.keys.keys()) this.refresh(k);
+          this.sorted = null;
         } else {
           const id = ev.path[0] as string | undefined;
-          if (id) this.cache.delete(id);
+          if (!id) continue;
+          this.refresh(id);
+          const keys = (ev as Y.YMapEvent<unknown>).keysChanged;
+          if (keys.has('z') || keys.has('type')) this.sorted = null;
         }
       }
-      this.sorted = null;
     });
+    this.assets.observe(() => { this.version++; this.assetsVersion++; });
+  }
+
+  assetsVersion = 0;
+
+  /** Anota que un elemento pasa a ser `now` y lo reemplaza en su lugar de la lista ordenada. */
+  private replace(id: string, now: El | undefined) {
+    const old = this.cache.get(id);
+    if (!this.touched.has(id)) this.touched.set(id, old);
+    if ((old && opaque(old)) || (now && opaque(now))) this.surfaceVersion = nextSurface++;
+    this.version++;
+    if (now) this.cache.set(id, now); else this.cache.delete(id);
+    const i = this.sorted ? this.index.get(id) : undefined;
+    if (i !== undefined && now) this.sorted![i] = now;
+  }
+
+  /** Vuelve a leer un elemento del documento (con su vista previa encima, si la tiene). */
+  private refresh(id: string) {
+    const m = this.elements.get(id), p = this.previews.get(id);
+    if (!m) { this.previews.delete(id); this.replace(id, undefined); return; }
+    const e = { ...(m.toJSON() as El), id };
+    this.replace(id, p ? patched(e, p) : e);
+  }
+
+  /**
+   * Cambio transitorio (mientras se arrastra): se ve en todos lados, pero el documento no se toca hasta `commitPreview`.
+   * Escribir cada posición intermedia inflaba el archivo sin límite. No sirve para `z` ni `type`.
+   */
+  preview(id: string, patch: Partial<El>) {
+    const e = this.get(id);
+    if (!e) return;
+    this.previews.set(id, { ...this.previews.get(id), ...patch });
+    this.replace(id, patched(e, patch));
+  }
+
+  /** Escribe las vistas previas en el documento, todas en una sola transacción. */
+  commitPreview() {
+    if (!this.previews.size) return;
+    const all = [...this.previews];
+    this.previews.clear();
+    for (const [id] of all) this.refresh(id);
+    this.transact(() => { for (const [id, p] of all) this.update(id, p); });
   }
 
   load(update: Uint8Array) {
@@ -92,6 +160,34 @@ export class Board {
 
   encode(): Uint8Array {
     return withMagic(Y.encodeStateAsUpdate(this.doc));
+  }
+
+  /**
+   * El mismo tablero sin los restos de cambios viejos, o null si no hace falta o algo no da idéntico.
+   * Yjs guarda una marca por cada valor pisado: antes cada paso de un arrastre dejaba dos, y un tablero de 0,3 MB llegaba a 1,8.
+   * Pierde el parentesco con copias anteriores del documento: no usarlo en tableros compartidos (ver docs/ARQUITECTURA.md).
+   */
+  compacted(): Board | null {
+    let live = 0, dead = 0;
+    for (const items of this.doc.store.clients.values()) for (const i of items) if (i.deleted) dead++; else live++;
+    if (dead < live * 4) return null;
+    const known = ['meta', 'elements', 'assets'];
+    if ([...this.doc.share.keys()].some((k) => !known.includes(k))) return null;
+    const draft = new Y.Doc();
+    draft.transact(() => {
+      for (const [k, v] of this.meta.entries()) draft.getMap('meta').set(k, v);
+      for (const [k, v] of this.assets.entries()) draft.getMap('assets').set(k, v);
+      const els = draft.getMap('elements');
+      for (const [id, m] of this.elements.entries()) {
+        const c = new Y.Map<unknown>();
+        for (const [k, v] of m.entries()) c.set(k, v);
+        els.set(id, c);
+      }
+    });
+    // se compara lo que quedaría al volver a abrir el archivo, no lo que hay en memoria
+    const out = new Board();
+    out.load(withMagic(Y.encodeStateAsUpdate(draft)));
+    return sameContent(this, out) ? out : null;
   }
 
   get title(): string { return (this.meta.get('title') as string) || 'Sin título'; }
@@ -118,6 +214,8 @@ export class Board {
       // los marcos siempre debajo
       v.sort((a, b) => (a.type === 'frame' ? 0 : 1) - (b.type === 'frame' ? 0 : 1) || a.z - b.z);
       this.sorted = v;
+      this.index.clear();
+      v.forEach((e, i) => this.index.set(e.id, i));
     }
     return this.sorted;
   }
@@ -160,17 +258,15 @@ export class Board {
   }
 
   remove(ids: Iterable<string>) {
+    const gone = new Set(ids);
     this.transact(() => {
-      for (const id of ids) {
-        this.elements.delete(id);
-        // conectores sueltos que apuntaban a lo borrado
-        for (const e of this.all()) {
-          if (e.type === 'line' && (e.from === id || e.to === id)) {
-            const p = linePoints(this, e);
-            this.update(e.id, { from: e.from === id ? undefined : e.from, to: e.to === id ? undefined : e.to, pts: p });
-          }
-        }
+      // conectores que quedan y apuntaban a lo borrado: se sueltan donde estaban
+      for (const e of this.all()) {
+        if (e.type !== 'line' || gone.has(e.id)) continue;
+        const from = !!e.from && gone.has(e.from), to = !!e.to && gone.has(e.to);
+        if (from || to) this.update(e.id, { ...(from && { from: undefined }), ...(to && { to: undefined }), pts: linePoints(this, e) });
       }
+      for (const id of gone) this.elements.delete(id);
     });
   }
 
@@ -179,6 +275,19 @@ export class Board {
     this.transact(() => this.assets.set(id, bytes));
     return id;
   }
+}
+
+function sameContent(a: Board, b: Board): boolean {
+  const eq = (x: unknown, y: unknown): boolean => {
+    if (Object.is(x, y)) return true;
+    if (typeof x !== 'object' || typeof y !== 'object' || !x || !y) return false;
+    if (x instanceof Uint8Array || y instanceof Uint8Array) return x instanceof Uint8Array && y instanceof Uint8Array && x.length === y.length && x.every((v, i) => v === y[i]);
+    const k = Object.keys(x), l = Object.keys(y);
+    return k.length === l.length && k.every((i) => eq((x as Record<string, unknown>)[i], (y as Record<string, unknown>)[i]));
+  };
+  const same = <T>(m: Y.Map<T>, n: Y.Map<T>) => m.size === n.size && [...m.entries()].every(([k, v]) => n.has(k) && eq(v, n.get(k)));
+  const x = a.all(), y = b.all(); // mismo orden de dibujado incluido
+  return same(a.meta, b.meta) && same(a.assets, b.assets) && x.length === y.length && x.every((e, i) => eq(e, y[i]));
 }
 
 const MAGIC = [0x54, 0x49, 0x5a, 0x41, 0x01]; // "TIZA\x01"
@@ -198,7 +307,7 @@ export function stripMagic(b: Uint8Array): Uint8Array {
 
 export interface Rect { x: number; y: number; w: number; h: number }
 
-export function bounds(b: Board, e: El): Rect {
+export function bounds(b: Lookup, e: El): Rect {
   if (e.type === 'line') {
     const p = linePoints(b, e);
     const x = Math.min(p[0], p[2]), y = Math.min(p[1], p[3]);
@@ -231,7 +340,7 @@ export function anchorPoint(e: El, at: [number, number]): [number, number] {
 }
 
 /** Extremos actuales de una línea, siguiendo a los elementos conectados. */
-export function linePoints(b: Board, e: El): [number, number, number, number] {
+export function linePoints(b: Lookup, e: El): [number, number, number, number] {
   const p = (e.pts ?? [e.x, e.y, e.x + e.w, e.y + e.h]) as number[];
   let [x1, y1, x2, y2] = p;
   const f = e.from ? b.get(e.from) : undefined;

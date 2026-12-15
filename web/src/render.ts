@@ -1,6 +1,6 @@
 // Dibujo del tablero en Canvas2D. Se usa para la pantalla y para exportar.
 import { app } from './app';
-import { bounds, intersects, linePoints, type Board, type El, type Rect, type ShapeKind } from './model';
+import { bounds, intersects, linePoints, opaque, type Board, type El, type Lookup, type Rect, type ShapeKind } from './model';
 
 export const FONT_FALLBACK = 'system-ui, "Noto Sans", "Segoe UI", sans-serif';
 
@@ -14,7 +14,9 @@ export function fontOf(e: El, size: number): string {
 
 let paper = '#f2f2f2';          // fondo con el que se está dibujando
 let paperDark = false;
-let surfaces: El[] | null = null; // lo que puede tapar el fondo, de abajo hacia arriba (se arma si hace falta)
+// lo que puede tapar el fondo, de abajo hacia arriba (se arma si hace falta; vale para una `surfaceVersion`)
+let surfaces: { e: El; dark: boolean }[] = [];
+let surfacesVersion = -1;
 let surfacesOf: Board | null = null;
 
 const rgb = (c: string): [number, number, number] | null => {
@@ -28,25 +30,34 @@ const isDark = (c: string) => { const v = rgb(c); return !!v && (v[0] * 299 + v[
 
 /** Negro → casi blanco, gris oscuro → gris claro; los demás colores no cambian. */
 function flip(c: string): string {
-  const v = rgb(c);
-  if (!v || Math.max(...v) - Math.min(...v) > 24 || Math.max(...v) > 110) return c;
-  return '#' + v.map((x) => (255 - x).toString(16).padStart(2, '0')).join('');
+  let f = flips.get(c);
+  if (f === undefined) {
+    const v = rgb(c);
+    f = !v || Math.max(...v) - Math.min(...v) > 24 || Math.max(...v) > 110 ? c : '#' + v.map((x) => (255 - x).toString(16).padStart(2, '0')).join('');
+    flips.set(c, f);
+  }
+  return f;
 }
+const flips = new Map<string, string>();
 
 /** Fondo para los próximos dibujos. */
-export function setPaper(b: Board, bg: string) { paper = bg; paperDark = isDark(bg); surfaces = null; surfacesOf = b; }
-
-const opaque = (e: El) => e.type === 'sticky' || e.type === 'frame' || e.type === 'image'
-  || ((e.type === 'shape' || e.type === 'text') && !!e.fill && e.fill !== 'transparent' && (e.fillOpacity ?? 1) > 0.5);
+export function setPaper(b: Board, bg: string) {
+  if (bg !== paper) { paper = bg; paperDark = isDark(bg); }
+  surfacesOf = b;
+}
 
 /** ¿Ese punto, justo debajo de `e`, es oscuro? */
 function darkUnder(e: Pick<El, 'id' | 'z'>, x: number, y: number): boolean {
-  surfaces ??= (surfacesOf ?? app.board).all().filter(opaque);
+  const b = surfacesOf ?? app.board;
+  if (surfacesVersion !== b.surfaceVersion) {
+    surfaces = b.all().filter(opaque).map((s) => ({ e: s, dark: s.type !== 'image' && isDark(s.fill ?? '#ffffff') }));
+    surfacesVersion = b.surfaceVersion;
+  }
   for (let i = surfaces.length - 1; i >= 0; i--) {
-    const s = surfaces[i];
+    const s = surfaces[i].e;
     if (s.id === e.id || x < s.x || y < s.y || x > s.x + s.w || y > s.y + s.h) continue;
     if (s.type !== 'frame' && s.z > e.z) continue;
-    return s.type === 'image' ? false : isDark(s.fill ?? '#ffffff');
+    return surfaces[i].dark;
   }
   return true;
 }
@@ -59,9 +70,25 @@ export function inkOn(e: Pick<El, 'id' | 'z'>, c: string, pts: number[]): string
   return dark * 2 > pts.length / 2 ? flip(c) : c;
 }
 
+// La tinta depende del elemento y de lo que tiene debajo: se recuerda hasta que cambie uno u otro
+// (Board.get entrega un objeto nuevo cuando el elemento cambia). Las líneas no van acá: siguen a otros elementos.
+const inks = new WeakMap<El, { v: number; m: Map<string, string> }>();
+function remember(e: El, key: string, make: () => string): string {
+  const v = (surfacesOf ?? app.board).surfaceVersion;
+  let c = inks.get(e);
+  if (!c || c.v !== v) inks.set(e, c = { v, m: new Map() });
+  let r = c.m.get(key);
+  if (r === undefined) c.m.set(key, r = make());
+  return r;
+}
+/** Como `inkOn`, con memoria. */
+function ink(e: El, c: string, pts: () => number[]): string {
+  return !paperDark || flip(c) === c ? c : remember(e, c, () => inkOn(e, c, pts()));
+}
+
 const center = (e: El) => [e.x + e.w / 2, e.y + e.h / 2];
 /** Hasta 5 puntos repartidos a lo largo de un recorrido. */
-function along(p: number[]): number[] {
+function along(p: readonly number[]): number[] {
   const n = p.length / 2;
   if (n === 2) return [0.1, 0.3, 0.5, 0.7, 0.9].flatMap((t) => [p[0] + (p[2] - p[0]) * t, p[1] + (p[3] - p[1]) * t]);
   return [0.1, 0.3, 0.5, 0.7, 0.9].flatMap((t) => { const i = Math.min(n - 1, Math.floor(t * n)) * 2; return [p[i], p[i + 1]]; });
@@ -76,7 +103,7 @@ export const darkAt = (x: number, y: number) => paperDark && darkUnder({ id: '_'
 export function textColor(e: El): string {
   if (e.type === 'sticky') return e.color ?? (e.fill === '#1f1f1f' ? '#ffffff' : '#1a1a1a');
   const c = e.color ?? '#1a1a1a';
-  return opaque(e) || e.highlight ? c : inkOn(e, c, center(e));
+  return opaque(e) || e.highlight ? c : ink(e, c, () => center(e));
 }
 
 // --- texto ---------------------------------------------------------------
@@ -163,7 +190,37 @@ export function textHeight(e: El): number {
   return Math.ceil(lines.length * size * (e.lineHeight ?? 1.4) + TEXT_PAD * 2);
 }
 
+// Tamaño, fuente y renglones de cada texto, hasta que el elemento cambie.
+const layouts = new WeakMap<El, { size: number; font: string; maxW: number; lines: string[] }>();
+function layout(e: El, maxW: number) {
+  let l = layouts.get(e);
+  if (!l || l.maxW !== maxW) {
+    const size = textSize(e), font = fontOf(e, size);
+    layouts.set(e, l = { size, font, maxW, lines: wrap(listify(e, e.text ?? ''), font, maxW) });
+  }
+  return l;
+}
+
 let currentZoom = 1;
+
+// Zoom en movimiento: cada escala nueva obliga a generar todas las letras otra vez (era el 70 % del cuadro). Mientras dura el
+// gesto se dibujan desde una letra única de 32 px con escalas fijas de a 3 %, que se repiten y ya están hechas: salen igual de
+// nítidas, con un error de hasta 1,5 % en el ancho. Al frenar, la foto se repinta exacta (photo.ts).
+let base: { a: number; e: number; f: number } | null = null; // transformación del lienzo mientras se dibuja así
+const STEP = Math.log(1.03);
+const quicks = new WeakMap<El, { font: string; k: number }>();
+/** Fuente de 32 px del elemento y escala que le da el ancho real al renglón más largo. */
+function quickFont(e: El, font: string, size: number, lines: string[]) {
+  let q = quicks.get(e);
+  if (!q) {
+    const f = fontOf(e, 32), long = lines.reduce((a, l) => (l.length > a.length ? l : a), '');
+    const w = textWidth(long, f);
+    quicks.set(e, q = { font: f, k: w ? textWidth(long, font) / w : size / 32 });
+  }
+  return q;
+}
+/** Textos dibujados en la última pasada completa. */
+export let textsDrawn = 0;
 
 function drawText(ctx: CanvasRenderingContext2D, e: El, box: Rect, pad: number, defaultV: 'top' | 'middle') {
   const text = e.text;
@@ -173,26 +230,41 @@ function drawText(ctx: CanvasRenderingContext2D, e: El, box: Rect, pad: number, 
     ctx.fillRect(box.x + pad, box.y + box.h / 2 - box.h * 0.06, Math.max(4, box.w - pad * 2), box.h * 0.12);
     return;
   }
-  const size = textSize(e);
-  const font = fontOf(e, size);
+  const { size, font, lines } = layout(e, Math.max(10, box.w - pad * 2));
   const lh = size * (e.lineHeight ?? (e.type === 'text' ? 1.4 : 1.3));
-  const maxW = Math.max(10, box.w - pad * 2);
-  const lines = wrap(listify(e, text), font, maxW);
   const total = lines.length * lh;
   const v = e.valign ?? defaultV;
   let y = box.y + pad + (v === 'middle' ? (box.h - pad * 2 - total) / 2 : v === 'bottom' ? box.h - pad * 2 - total : 0);
   const align = e.align ?? (e.type === 'text' ? 'left' : 'center');
-  ctx.font = font;
   ctx.textBaseline = 'middle';
   ctx.textAlign = align;
   const x = align === 'left' ? box.x + pad : align === 'right' ? box.x + box.w - pad : box.x + box.w / 2;
   const color = textColor(e);
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(box.x, box.y, box.w, box.h);
-  if (e.type !== 'text') ctx.clip();
+  const clip = e.type !== 'text', measure = !!(e.highlight || e.underline || e.strike);
+  if (clip) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(box.x, box.y, box.w, box.h);
+    ctx.clip();
+  }
+  textsDrawn++;
+  if (base && !measure) {
+    const s = base.a, q = quickFont(e, font, size, lines);
+    const k = Math.fround(Math.exp(Math.round(Math.log(q.k * s) / STEP) * STEP));
+    ctx.font = q.font;
+    ctx.fillStyle = color;
+    for (const line of lines) {
+      ctx.setTransform(k, 0, 0, k, x * s + base.e, (y + lh / 2) * s + base.f);
+      ctx.fillText(line, 0, 0);
+      y += lh;
+    }
+    ctx.setTransform(s, 0, 0, s, base.e, base.f);
+    if (clip) ctx.restore();
+    return;
+  }
+  ctx.font = font;
   for (const line of lines) {
-    const lw = ctx.measureText(line).width;
+    const lw = measure ? ctx.measureText(line).width : 0;
     const lx = align === 'left' ? x : align === 'right' ? x - lw : x - lw / 2;
     if (e.highlight && line) {
       ctx.fillStyle = e.highlight;
@@ -205,7 +277,7 @@ function drawText(ctx: CanvasRenderingContext2D, e: El, box: Rect, pad: number, 
     }
     y += lh;
   }
-  ctx.restore();
+  if (clip) ctx.restore();
 }
 
 // --- formas --------------------------------------------------------------
@@ -288,7 +360,7 @@ function withAlpha(color: string, a: number | undefined): string {
 // --- líneas --------------------------------------------------------------
 
 /** Puntos de la ruta de un conector (recto, en codo o curvo). */
-export function routePoints(b: Board, e: El): number[] {
+export function routePoints(b: Lookup, e: El): number[] {
   const [x1, y1, x2, y2] = linePoints(b, e);
   if (e.route === 'elbow') {
     const horizontal = Math.abs(x2 - x1) >= Math.abs(y2 - y1);
@@ -359,19 +431,26 @@ function drawLine(ctx: CanvasRenderingContext2D, b: Board, e: El) {
 
 // --- trazos a mano -------------------------------------------------------
 
-export function strokeWorldPoints(e: El): number[] {
-  const p = e.pts ?? [];
-  const sx = e.w0 ? e.w / e.w0 : 1, sy = e.h0 ? e.h / e.h0 : 1;
-  const out = new Array(p.length);
-  for (let i = 0; i < p.length; i += 2) {
-    out[i] = e.x + p[i] * sx;
-    out[i + 1] = e.y + p[i + 1] * sy;
+const strokes = new WeakMap<El, { pts: number[]; path?: Path2D }>();
+function strokeData(e: El) {
+  let d = strokes.get(e);
+  if (!d) {
+    const p = e.pts ?? [];
+    const sx = e.w0 ? e.w / e.w0 : 1, sy = e.h0 ? e.h / e.h0 : 1;
+    const pts = new Array<number>(p.length);
+    for (let i = 0; i < p.length; i += 2) {
+      pts[i] = e.x + p[i] * sx;
+      pts[i + 1] = e.y + p[i + 1] * sy;
+    }
+    strokes.set(e, d = { pts });
   }
-  return out;
+  return d;
 }
 
-export function smoothPath(ctx: CanvasRenderingContext2D, p: number[]) {
-  ctx.beginPath();
+/** Puntos de un trazo en el mundo. Es la copia guardada: no modificarla. */
+export const strokeWorldPoints = (e: El): readonly number[] => strokeData(e).pts;
+
+function trace(ctx: CanvasRenderingContext2D | Path2D, p: readonly number[]) {
   if (p.length < 4) {
     ctx.arc(p[0], p[1], 0.01, 0, Math.PI * 2);
     return;
@@ -383,27 +462,38 @@ export function smoothPath(ctx: CanvasRenderingContext2D, p: number[]) {
   ctx.lineTo(p[p.length - 2], p[p.length - 1]);
 }
 
+export function smoothPath(ctx: CanvasRenderingContext2D, p: readonly number[]) {
+  ctx.beginPath();
+  trace(ctx, p);
+}
+
 function drawStroke(ctx: CanvasRenderingContext2D, e: El) {
-  const pts = strokeWorldPoints(e);
-  ctx.save();
+  const d = strokeData(e);
+  // el recorrido se guarda: WebKit reutiliza lo ya calculado solo si es el mismo objeto
+  if (!d.path) trace(d.path = new Path2D(), d.pts);
   if (e.highlighter) {
     // «multiply» sobre oscuro no se ve
-    const dark = paperDark && along(pts).filter((_, i, a) => i % 2 === 0 && darkUnder(e, a[i], a[i + 1])).length > 2;
+    const dark = paperDark && !!remember(e, 'resaltador', () => {
+      const a = along(d.pts);
+      return a.filter((_, i) => i % 2 === 0 && darkUnder(e, a[i], a[i + 1])).length > 2 ? '1' : '';
+    });
+    ctx.save();
     ctx.globalAlpha = 0.4;
     ctx.globalCompositeOperation = dark ? 'screen' : 'multiply';
   }
-  ctx.strokeStyle = inkOn(e, e.stroke ?? '#1a1a1a', along(pts));
+  ctx.strokeStyle = ink(e, e.stroke ?? '#1a1a1a', () => along(d.pts));
   ctx.lineWidth = e.strokeWidth ?? 2;
   ctx.lineCap = e.highlighter ? 'square' : 'round';
   ctx.lineJoin = 'round';
-  smoothPath(ctx, pts);
-  ctx.stroke();
-  ctx.restore();
+  ctx.stroke(d.path);
+  if (e.highlighter) ctx.restore();
 }
 
 // --- imágenes ------------------------------------------------------------
 
 const images = new Map<string, ImageBitmap | 'loading' | 'error'>();
+/** Sube cuando termina de cargar una imagen (hay que volver a dibujar). */
+export let imagesVersion = 0;
 
 export function imageFor(b: Board, asset: string | undefined): ImageBitmap | null {
   if (!asset) return null;
@@ -414,7 +504,7 @@ export function imageFor(b: Board, asset: string | undefined): ImageBitmap | nul
     if (!bytes) return null;
     images.set(asset, 'loading');
     createImageBitmap(new Blob([bytes as BlobPart]))
-      .then((bmp) => { images.set(asset, bmp); app.redraw(); })
+      .then((bmp) => { images.set(asset, bmp); imagesVersion++; app.redraw(); })
       .catch(() => images.set(asset, 'error'));
   }
   return null;
@@ -439,6 +529,9 @@ const ICON_COMMENT = new Path2D('M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4v-
 
 export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom: number) {
   currentZoom = zoom;
+  // nada se hereda del elemento anterior: si no, repintar una zona daría distinto que repintar todo
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
   switch (e.type) {
     case 'sticky': {
       // de lejos: solo el color y una marca si tiene texto (no se mide nada)
@@ -464,7 +557,7 @@ export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom
     case 'text': {
       if (e.fill && e.fill !== 'transparent') { ctx.fillStyle = withAlpha(e.fill, e.fillOpacity); ctx.fillRect(e.x, e.y, e.w, e.h); }
       if (e.stroke && e.stroke !== 'transparent' && (e.strokeWidth ?? 0) > 0) {
-        ctx.strokeStyle = withAlpha(opaque(e) ? e.stroke : inkOn(e, e.stroke, center(e)), e.strokeOpacity);
+        ctx.strokeStyle = withAlpha(opaque(e) ? e.stroke : ink(e, e.stroke, () => center(e)), e.strokeOpacity);
         ctx.lineWidth = e.strokeWidth!;
         dash(ctx, e.strokeStyle, e.strokeWidth!);
         ctx.strokeRect(e.x, e.y, e.w, e.h);
@@ -479,7 +572,7 @@ export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom
       if (e.fill && e.fill !== 'transparent') { ctx.fillStyle = withAlpha(e.fill, e.fillOpacity); ctx.fill(); }
       const sw = e.strokeWidth ?? 2;
       if (sw > 0 && e.stroke !== 'transparent') {
-        ctx.strokeStyle = withAlpha(opaque(e) ? e.stroke ?? '#1a1a1a' : inkOn(e, e.stroke ?? '#1a1a1a', center(e)), e.strokeOpacity);
+        ctx.strokeStyle = withAlpha(opaque(e) ? e.stroke ?? '#1a1a1a' : ink(e, e.stroke ?? '#1a1a1a', () => center(e)), e.strokeOpacity);
         ctx.lineWidth = sw;
         ctx.lineJoin = 'round';
         dash(ctx, e.strokeStyle, sw);
@@ -546,17 +639,82 @@ export function drawElement(ctx: CanvasRenderingContext2D, b: Board, e: El, zoom
   }
 }
 
-/** Dibuja todos los elementos visibles en `view` (null = todos). `bg`: el fondo sobre el que se dibuja. */
-export function drawBoard(ctx: CanvasRenderingContext2D, b: Board, view: Rect | null, zoom: number, els: El[] = b.all(), bg = app.bg, frameTitles = true) {
+// Lugar que ocupa de verdad cada elemento al dibujarse: flechas, etiquetas, títulos, sombras y textos que se pasan de su caja.
+const paints = new WeakMap<El, Rect>();
+export function paintBounds(b: Lookup, e: El, zoom: number): Rect {
+  return inflate(paintBox(b, e, zoom), 2 / zoom); // 2 px más, por el suavizado de los bordes
+}
+function paintBox(b: Lookup, e: El, zoom: number): Rect {
+  if (e.type === 'line' || e.type === 'frame' || e.type === 'comment') return computePaint(b, e, zoom); // siguen a otros o miden fijo en pantalla
+  let r = paints.get(e);
+  if (!r) paints.set(e, r = computePaint(b, e, zoom));
+  return r;
+}
+
+function computePaint(b: Lookup, e: El, zoom: number): Rect {
+  switch (e.type) {
+    case 'line': {
+      const p = linePoints(b, e), w = e.strokeWidth ?? 2;
+      let r = inflate({ x: Math.min(p[0], p[2]), y: Math.min(p[1], p[3]), w: Math.abs(p[2] - p[0]), h: Math.abs(p[3] - p[1]) }, 8 + w * 4);
+      if (e.text) {
+        const size = e.fontSize || 14, tw = textWidth(e.text, fontOf(e, size)) + 8;
+        const x0 = Math.min(r.x, (p[0] + p[2] - tw) / 2), x1 = Math.max(r.x + r.w, (p[0] + p[2] + tw) / 2);
+        r = inflate({ x: x0, y: r.y, w: x1 - x0, h: r.h }, size);
+      }
+      return r;
+    }
+    case 'stroke': return inflate(e, (e.strokeWidth ?? 2) + 1);
+    case 'frame': return { x: e.x - 1 / zoom, y: e.y - 28 / zoom, w: e.w + 2 / zoom, h: e.h + 29 / zoom };
+    case 'comment': return { x: e.x - 2 / zoom, y: e.y - 34 / zoom, w: 36 / zoom, h: 38 / zoom };
+    case 'sticky': return inflate(e, 14);
+    case 'emoji': return inflate(e, e.h * 0.4);
+    case 'shape': return inflate(e, (e.strokeWidth ?? 2) + Math.abs(e.h) * 0.1);
+    case 'text': {
+      const { size, lines } = layout(e, Math.max(10, e.w - TEXT_PAD * 2));
+      const over = Math.max(0, lines.length * size * (e.lineHeight ?? 1.4) + TEXT_PAD * 2 - e.h);
+      return inflate({ x: e.x, y: e.y - over, w: e.w, h: e.h + over * 2 }, (e.strokeWidth ?? 0) + size);
+    }
+    default: return e;
+  }
+}
+
+/** Dibuja todos los elementos visibles en `view` (null = todos). `bg`: el fondo sobre el que se dibuja. `quick`: letras escalonadas (zoom en movimiento). */
+export function drawBoard(ctx: CanvasRenderingContext2D, b: Board, view: Rect | null, zoom: number, els: El[] = b.all(), bg = app.bg, frameTitles = true, quick = false) {
   setPaper(b, bg);
+  const m = quick ? ctx.getTransform() : null;
+  base = m && { a: m.a, e: m.e, f: m.f };
+  textsDrawn = 0;
   titles = frameTitles;
+  const near = view && inflate(view, 2 / zoom);
+  // en movimiento, los trazos seguidos de igual color y grosor se dibujan juntos
+  let batch = '', n = 0;
+  const flush = () => { if (n) ctx.stroke(); n = 0; batch = ''; };
   for (const e of els) {
-    if (view && !intersects(view, inflate(bounds(b, e), e.type === 'comment' ? 40 / zoom : (e.strokeWidth ?? 2) + 20))) continue;
+    if (near && !intersects(near, paintBox(b, e, zoom))) continue;
+    if (quick && e.type === 'stroke' && !e.highlighter) {
+      const { pts } = strokeData(e), c = ink(e, e.stroke ?? '#1a1a1a', () => along(pts)), w = e.strokeWidth ?? 2, k = c + w;
+      if (k !== batch || n >= 40) {
+        flush();
+        batch = k;
+        ctx.strokeStyle = c;
+        ctx.lineWidth = w;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+      }
+      if (pts.length < 4) ctx.moveTo(pts[0] + 0.01, pts[1]);
+      trace(ctx, pts);
+      n++;
+      continue;
+    }
+    flush();
     drawElement(ctx, b, e, zoom);
   }
+  flush();
+  base = null;
   titles = true;
 }
 
-function inflate(r: Rect, d: number): Rect {
+export function inflate(r: Rect, d: number): Rect {
   return { x: r.x - d, y: r.y - d, w: r.w + d * 2, h: r.h + d * 2 };
 }

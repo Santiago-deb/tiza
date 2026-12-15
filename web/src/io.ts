@@ -145,8 +145,7 @@ export async function importBackup() {
   const f = await openFile(['tiza'], 'Tablero de Tiza');
   if (!f) return;
   const { uid } = await import('./model');
-  await openBoard(uid(), f.bytes);
-  toast('Tablero importado');
+  if (await openBoard(uid(), f.bytes)) toast('Tablero importado');
 }
 
 // --- pegar y soltar archivos --------------------------------------------

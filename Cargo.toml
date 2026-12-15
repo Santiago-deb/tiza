@@ -15,5 +15,9 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# leer un tablero es casi todo trabajo de yrs: acá conviene velocidad antes que tamaño
+[profile.release.package.yrs]
+opt-level = 3
+
 [profile.dev]
 debug = 0

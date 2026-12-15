@@ -1,7 +1,8 @@
 // Lienzo: dibujo en pantalla y todo lo que se hace con el puntero.
 import { app } from './app';
 import { bounds, contains, intersects, linePoints, uid, type El, type Rect } from './model';
-import { darkAt, drawBoard, drawElement, inkAt, routePoints, shapePath, smoothPath, strokeWorldPoints, textHeight } from './render';
+import { invalidatePhoto, drawPhoto } from './photo';
+import { darkAt, drawElement, inkAt, routePoints, shapePath, smoothPath, strokeWorldPoints, textHeight } from './render';
 import { recognize } from './recognize';
 import { startEdit } from './textedit';
 
@@ -14,13 +15,13 @@ type Handle = 'nw' | 'ne' | 'sw' | 'se' | 'e' | 'w';
 type Drag =
   | { kind: 'pan'; sx: number; sy: number }
   | { kind: 'move'; wx: number; wy: number; orig: Map<string, El>; moved: boolean }
-  | { kind: 'marquee'; x0: number; y0: number; x1: number; y1: number; base: Set<string> }
+  | { kind: 'marquee'; x0: number; y0: number; x1: number; y1: number; base: Set<string>; last?: Set<string> }
   | { kind: 'resize'; handle: Handle; box: Rect; orig: Map<string, El>; shift: boolean }
   | { kind: 'create'; x0: number; y0: number; x1: number; y1: number }
   | { kind: 'line'; x0: number; y0: number; x1: number; y1: number; from?: string; fromAt?: [number, number]; to?: string; toAt?: [number, number] }
   | { kind: 'endpoint'; id: string; end: 0 | 1 }
   | { kind: 'stroke'; pts: number[]; straight?: number }
-  | { kind: 'erase' }
+  | { kind: 'erase'; x: number; y: number }
   | { kind: 'lasso'; pts: number[] }
   | { kind: 'laser' };
 
@@ -61,47 +62,11 @@ function resize() {
   canvas.height = Math.round(innerHeight * dpr);
   canvas.style.width = innerWidth + 'px';
   canvas.style.height = innerHeight + 'px';
+  invalidatePhoto();
   app.redraw();
 }
 addEventListener('resize', resize);
 resize();
-
-function gridStep(): number {
-  let step = 20;
-  while (step * app.cam.zoom < 14) step *= 5;
-  return step;
-}
-
-function shade(hex: string, amount: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  const dark = ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 < 128;
-  const f = (c: number) => Math.max(0, Math.min(255, Math.round(c + (dark ? 1 : -1) * amount)));
-  return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
-}
-
-function drawGrid(dpr: number) {
-  const mode = app.settings.grid;
-  if (mode === 'none') return;
-  const { zoom } = app.cam;
-  const step = gridStep();
-  const v = app.viewport();
-  const x0 = Math.floor(v.x / step) * step, y0 = Math.floor(v.y / step) * step;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (mode === 'lines') {
-    ctx.strokeStyle = shade(app.bg, 12);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = x0; x < v.x + v.w; x += step) { const sx = Math.round((x - app.cam.x) * zoom) + 0.5; ctx.moveTo(sx, 0); ctx.lineTo(sx, innerHeight); }
-    for (let y = y0; y < v.y + v.h; y += step) { const sy = Math.round((y - app.cam.y) * zoom) + 0.5; ctx.moveTo(0, sy); ctx.lineTo(innerWidth, sy); }
-    ctx.stroke();
-  } else {
-    ctx.fillStyle = shade(app.bg, 40);
-    const r = Math.max(1, Math.min(1.6, zoom));
-    for (let x = x0; x < v.x + v.w; x += step) for (let y = y0; y < v.y + v.h; y += step) {
-      ctx.fillRect((x - app.cam.x) * zoom - r / 2, (y - app.cam.y) * zoom - r / 2, r, r);
-    }
-  }
-}
 
 const ACCENT = '#3b5bfd';
 
@@ -148,13 +113,12 @@ function outline(e: El, color: string, width: number) {
 export function render() {
   const dpr = devicePixelRatio || 1;
   const { zoom } = app.cam;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = app.bg;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  drawGrid(dpr);
-
+  drawPhoto(ctx);
+  // lo de acá abajo no hereda nada de los elementos ni del cuadro anterior
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.textBaseline = 'middle';
   ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, -app.cam.x * zoom * dpr, -app.cam.y * zoom * dpr);
-  drawBoard(ctx, app.board, app.viewport(), zoom);
 
   // borradores de lo que se está creando
   if (drag?.kind === 'create') drawCreateDraft(drag);
@@ -383,7 +347,7 @@ function distSeg(px: number, py: number, ax: number, ay: number, bx: number, by:
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
-function nearPolyline(p: number[], x: number, y: number, tol: number) {
+function nearPolyline(p: readonly number[], x: number, y: number, tol: number) {
   for (let i = 2; i < p.length; i += 2) if (distSeg(x, y, p[i - 2], p[i - 1], p[i], p[i + 1]) <= tol) return true;
   return p.length === 2 && Math.hypot(x - p[0], y - p[1]) <= tol;
 }
@@ -406,8 +370,8 @@ export function hitTest(x: number, y: number, opts: { skipFrames?: boolean; only
       continue;
     }
     if (e.type === 'stroke') {
-      const b = bounds(app.board, e);
-      if (!intersects(b, { x: x - tol - 20, y: y - tol - 20, w: 40 + tol * 2, h: 40 + tol * 2 })) continue;
+      const m = tol + 20;
+      if (x < e.x - m || y < e.y - m || x > e.x + e.w + m || y > e.y + e.h + m) continue;
       if (nearPolyline(strokeWorldPoints(e), x, y, tol + (e.strokeWidth ?? 2) / 2)) return e;
       continue;
     }
@@ -580,13 +544,38 @@ function snapshot(ids: Iterable<string>): Map<string, El> {
 function beginUndoGroup() {
   app.board.undo.stopCapturing();
   app.board.undo.captureTimeout = 1e9;
+  app.grouping = true;
+}
+/** Escribe el arrastre. Si justo hay un agente trabajando, queda como un paso de deshacer aparte del suyo. */
+function commitDrag() {
+  if (app.agentActing()) app.board.undo.stopCapturing();
+  app.board.commitPreview();
+  endUndoGroup();
 }
 function endUndoGroup() {
-  app.board.undo.captureTimeout = 450;
+  if (!app.agentActing()) app.board.undo.captureTimeout = 450;
+  app.grouping = false;
   app.board.undo.stopCapturing();
 }
 
+let lastWheel = 0;
+/** ¿Hay algo en curso con el puntero o la rueda? (mientras tanto no se guarda) */
+app.busy = () => drag !== null || performance.now() - lastWheel < 250;
+/** ¿Se está moviendo, agrandando o marcando algo? (la barra contextual espera) */
+app.dragging = () => drag !== null && ['move', 'resize', 'endpoint', 'marquee'].includes(drag.kind);
+/** Cierra un arrastre a medias escribiendo dónde quedó (antes de deshacer, borrar, guardar…). */
+app.settle = () => {
+  if (drag?.kind === 'move' || drag?.kind === 'resize' || drag?.kind === 'endpoint') {
+    commitDrag();
+    drag = null;
+    guides = [];
+    app.redraw();
+    app.emit('gesture-end');
+  }
+};
+
 canvas.addEventListener('pointerdown', (ev) => {
+  if (drag) endDrag(ev); // otro puntero, o un arrastre que nunca avisó que terminaba
   canvas.setPointerCapture(ev.pointerId);
   (document.activeElement as HTMLElement | null)?.blur?.();
   const [wx, wy] = app.toWorld(ev.clientX, ev.clientY);
@@ -657,7 +646,7 @@ canvas.addEventListener('pointerdown', (ev) => {
       return;
     }
     case 'pen': case 'highlighter': case 'smart': drag = { kind: 'stroke', pts: [wx, wy] }; return;
-    case 'eraser': case 'precision': beginUndoGroup(); drag = { kind: 'erase' }; eraseAt(wx, wy); return;
+    case 'eraser': case 'precision': beginUndoGroup(); drag = { kind: 'erase', x: wx, y: wy }; eraseAt(wx, wy); return;
     case 'lasso': drag = { kind: 'lasso', pts: [wx, wy] }; return;
     case 'laser': drag = { kind: 'laser' }; laser.push({ x: ev.clientX, y: ev.clientY, t: performance.now() }); return;
     case 'emoji': {
@@ -680,7 +669,6 @@ canvas.addEventListener('pointermove', (ev) => {
   const [wx, wy] = app.toWorld(ev.clientX, ev.clientY);
   const dxs = ev.clientX - lastPointer.x, dys = ev.clientY - lastPointer.y;
   lastPointer = { x: ev.clientX, y: ev.clientY, wx, wy };
-  app.emit('pointermove');
   pointerInside = true;
   if (DRAW_CURSOR.has(app.tool)) app.redraw();
   if (!drag) {
@@ -706,14 +694,13 @@ canvas.addEventListener('pointermove', (ev) => {
         const [ax, ay] = alignGuides({ ...ob, x: ob.x + dx, y: ob.y + dy }, ids);
         dx += ax; dy += ay;
       }
-      app.board.transact(() => {
-        for (const [id, o] of drag!.kind === 'move' ? drag.orig : []) {
-          if (o.type === 'line') {
-            if (!o.pts) continue;
-            app.board.update(id, { pts: [o.pts[0] + (o.from ? 0 : dx), o.pts[1] + (o.from ? 0 : dy), o.pts[2] + (o.to ? 0 : dx), o.pts[3] + (o.to ? 0 : dy)] });
-          } else app.board.update(id, { x: o.x + dx, y: o.y + dy });
-        }
-      });
+      for (const [id, o] of drag.orig) {
+        if (o.type === 'line') {
+          if (!o.pts) continue;
+          app.board.preview(id, { pts: [o.pts[0] + (o.from ? 0 : dx), o.pts[1] + (o.from ? 0 : dy), o.pts[2] + (o.to ? 0 : dx), o.pts[3] + (o.to ? 0 : dy)] });
+        } else app.board.preview(id, { x: o.x + dx, y: o.y + dy });
+      }
+      app.redraw();
       break;
     }
     case 'marquee': {
@@ -725,6 +712,9 @@ canvas.addEventListener('pointermove', (ev) => {
         // los marcos solo si quedan enteros adentro; lo demás con tocarlo alcanza
         if (e.type === 'frame' ? contains(r, b) : intersects(r, b)) ids.add(e.id);
       }
+      const last = drag.last;
+      if (last && last.size === ids.size && [...ids].every((id) => last.has(id))) { app.redraw(); break; }
+      drag.last = ids;
       app.select(ids);
       break;
     }
@@ -751,8 +741,9 @@ canvas.addEventListener('pointermove', (ev) => {
       if (!e) break;
       const hit = hitTest(wx, wy, { skipFrames: true, only: (x) => x.type !== 'line' && x.type !== 'stroke' });
       const p = linePoints(app.board, e);
-      if (drag.end === 0) app.board.update(e.id, { pts: [wx, wy, p[2], p[3]], from: hit?.id, fromAt: hit ? anchorOn(hit, wx, wy) : undefined });
-      else app.board.update(e.id, { pts: [p[0], p[1], wx, wy], to: hit?.id, toAt: hit ? anchorOn(hit, wx, wy) : undefined });
+      if (drag.end === 0) app.board.preview(e.id, { pts: [wx, wy, p[2], p[3]], from: hit?.id, fromAt: hit ? anchorOn(hit, wx, wy) : undefined });
+      else app.board.preview(e.id, { pts: [p[0], p[1], wx, wy], to: hit?.id, toAt: hit ? anchorOn(hit, wx, wy) : undefined });
+      app.redraw();
       break;
     }
     case 'stroke': {
@@ -767,16 +758,31 @@ canvas.addEventListener('pointermove', (ev) => {
         break;
       }
       if (drag.straight !== undefined) { const n = drag.pts.length; drag.pts.push(drag.pts[n - 2], drag.pts[n - 1]); drag.straight = undefined; }
-      const last = drag.pts.length - 2;
-      if (Math.hypot(wx - drag.pts[last], wy - drag.pts[last + 1]) * app.cam.zoom >= 1.5) drag.pts.push(wx, wy);
+      for (const [x, y] of points(ev)) {
+        const last = drag.pts.length - 2;
+        if (Math.hypot(x - drag.pts[last], y - drag.pts[last + 1]) * app.cam.zoom >= 1.5) drag.pts.push(x, y);
+      }
       app.redraw();
       break;
     }
-    case 'erase': eraseAt(wx, wy); eraseTrail.push({ x: ev.clientX, y: ev.clientY, t: performance.now() }); app.redraw(); break;
-    case 'lasso': drag.pts.push(wx, wy); app.redraw(); break;
+    case 'erase':
+      // se recorre el tramo completo: con el mouse rápido los trazos del medio se salteaban
+      for (const [x, y] of points(ev)) {
+        const n = Math.max(1, Math.min(200, Math.ceil(Math.hypot(x - drag.x, y - drag.y) * app.cam.zoom / 6)));
+        for (let i = 1; i <= n; i++) eraseAt(drag.x + (x - drag.x) * i / n, drag.y + (y - drag.y) * i / n);
+        drag.x = x; drag.y = y;
+      }
+      eraseTrail.push({ x: ev.clientX, y: ev.clientY, t: performance.now() }); app.redraw(); break;
+    case 'lasso': for (const p of points(ev)) drag.pts.push(...p); app.redraw(); break;
     case 'laser': laser.push({ x: ev.clientX, y: ev.clientY, t: performance.now() }); app.redraw(); break;
   }
 });
+
+/** Posiciones de un movimiento, en el mundo: si la app se atrasó, WebKit junta varias en un solo evento. */
+function points(ev: PointerEvent): [number, number][] {
+  const all = ev.getCoalescedEvents?.() ?? [];
+  return (all.length ? all : [ev]).map((e) => app.toWorld(e.clientX, e.clientY));
+}
 
 function unionOf(es: El[]): Rect | null {
   if (!es.length) return null;
@@ -799,7 +805,8 @@ function resizeTo(d: Extract<Drag, { kind: 'resize' }>, wx: number, wy: number, 
     const nx = d.handle === 'w' ? Math.min(wx, e.x + e.w - 30) : e.x;
     const nw = d.handle === 'w' ? e.x + e.w - nx : Math.max(30, wx - e.x);
     const cur = app.board.get(e.id)!;
-    app.board.update(e.id, { x: nx, w: nw, h: textHeight({ ...cur, w: nw }) });
+    app.board.preview(e.id, { x: nx, w: nw, h: textHeight({ ...cur, w: nw }) });
+    app.redraw();
     return;
   }
   const ax = d.handle.includes('w') ? b.x + b.w : b.x;
@@ -811,30 +818,36 @@ function resizeTo(d: Extract<Drag, { kind: 'resize' }>, wx: number, wy: number, 
   sx = Math.max(sx, 8 / Math.max(b.w, 1)); sy = Math.max(sy, 8 / Math.max(b.h, 1));
   const nx = (x: number) => (d.handle.includes('w') ? ax - (ax - x) * sx : ax + (x - ax) * sx);
   const ny = (y: number) => (d.handle.includes('n') ? ay - (ay - y) * sy : ay + (y - ay) * sy);
-  app.board.transact(() => {
-    for (const [id, o] of d.orig) {
-      if (o.type === 'line') {
-        if (o.pts) app.board.update(id, { pts: [nx(o.pts[0]), ny(o.pts[1]), nx(o.pts[2]), ny(o.pts[3])] });
-        continue;
-      }
-      if (o.type === 'comment') continue;
-      const x1 = nx(o.x), y1 = ny(o.y), x2 = nx(o.x + o.w), y2 = ny(o.y + o.h);
-      const patch: Partial<El> = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
-      if (o.type === 'text' || (o.fontSize && o.type !== 'sticky')) patch.fontSize = Math.max(4, Math.round((o.fontSize || 16) * sx * 10) / 10);
-      app.board.update(id, patch);
+  for (const [id, o] of d.orig) {
+    if (o.type === 'line') {
+      if (o.pts) app.board.preview(id, { pts: [nx(o.pts[0]), ny(o.pts[1]), nx(o.pts[2]), ny(o.pts[3])] });
+      continue;
     }
-  });
+    if (o.type === 'comment') continue;
+    const x1 = nx(o.x), y1 = ny(o.y), x2 = nx(o.x + o.w), y2 = ny(o.y + o.h);
+    const patch: Partial<El> = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.abs(x2 - x1), h: Math.abs(y2 - y1) };
+    if (o.type === 'text' || (o.fontSize && o.type !== 'sticky')) patch.fontSize = Math.max(4, Math.round((o.fontSize || 16) * sx * 10) / 10);
+    app.board.preview(id, patch);
+  }
+  app.redraw();
 }
 
-canvas.addEventListener('pointerup', async (ev) => {
+canvas.addEventListener('pointerup', endDrag);
+// el sistema cortó el gesto: se cierra igual, sin perder lo hecho (después de un pointerup normal ya no hay nada que cerrar)
+for (const t of ['pointercancel', 'lostpointercapture'] as const) canvas.addEventListener(t, (ev) => {
+  if (drag && ['create', 'line', 'lasso'].includes(drag.kind)) { drag = null; app.redraw(); app.emit('gesture-end'); } else if (drag) endDrag(ev);
+});
+
+async function endDrag(ev: PointerEvent) {
   const d = drag;
   drag = null;
   guides = [];
   canvas.style.cursor = spaceDown ? 'grab' : cursorFor();
   if (!d) return;
+  app.emit('gesture-end');
   const [wx, wy] = app.toWorld(ev.clientX, ev.clientY);
   switch (d.kind) {
-    case 'move': case 'resize': case 'endpoint': case 'erase': endUndoGroup(); break;
+    case 'move': case 'resize': case 'endpoint': case 'erase': commitDrag(); break;
     case 'create': {
       let r = normRect(d.x0, d.y0, d.x1, d.y1);
       if (app.tool === 'text') {
@@ -897,7 +910,7 @@ canvas.addEventListener('pointerup', async (ev) => {
     }
   }
   app.redraw();
-});
+}
 
 canvas.addEventListener('dblclick', (ev) => {
   if (app.tool !== 'select') return;
@@ -919,6 +932,7 @@ canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 let trackpadSeen = false;
 canvas.addEventListener('wheel', (ev) => {
   ev.preventDefault();
+  lastWheel = performance.now();
   const mode = app.settings.input;
   if (mode === 'auto' && (Math.abs(ev.deltaX) > 0 || (ev.deltaMode === 0 && Math.abs(ev.deltaY) < 40 && !Number.isInteger(ev.deltaY)))) trackpadSeen = true;
   const trackpad = mode === 'trackpad' || (mode === 'auto' && trackpadSeen);

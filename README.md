@@ -124,6 +124,20 @@ El puente solo escucha en `127.0.0.1` y pide un token aleatorio. Lo que el agent
 - **No perder nada:** guardado automático, deshacer sin límite e historial de versiones cada 10 minutos.
 - **Ubicarte:** minimapa, búsqueda, comentarios y zoom hasta 2000 %.
 
+### Rápido con tableros grandes
+
+Medido en una notebook modesta (Intel i3 de 2 núcleos, gráficos integrados HD 520), sobre un tablero de apuntes de 967 elementos:
+
+| milisegundos entre cuadros (16 = 60 por segundo) | antes | ahora |
+|---|---|---|
+| Lápiz, en el aire o dibujando | 29 a 49 | 16 a 17 |
+| Desplazar | 30 a 50 | 17 |
+| Arrastrar 1 elemento / 50 | 54 / 49 | 17 / 20 |
+| Arrastrar 300 | 57 | 29 |
+| Zoom | 76 a 125 | 33 a 44 |
+
+Desplazar y dibujar no repintan el tablero: solo lo que cambió. El detalle está en [Arquitectura](docs/ARQUITECTURA.md#rendimiento).
+
 ## Atajos
 
 | Tecla | Hace | Tecla | Hace |

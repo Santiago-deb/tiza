@@ -164,6 +164,8 @@ function commentOnSelection() {
 
 function build() {
   const sel = app.selected();
+  if (app.dragging()) { hide(); return; } // se arma una sola vez, al soltar
+  shown = sel;
   bar.replaceChildren();
   if (!sel.length || app.editing || document.body.classList.contains('presenting')) { hide(); return; }
   const first = sel[0];
@@ -234,6 +236,7 @@ function build() {
   bar.append(...items);
   hidden = false;
   bar.style.display = '';
+  size = bar.getBoundingClientRect(); // se mide una vez: hacerlo en cada cuadro obliga a recalcular la página
   place();
 }
 
@@ -259,7 +262,9 @@ function lineControls(first: El): HTMLElement[] {
   return [color, route, caps('startCap', 'Inicio de la línea'), caps('endCap', 'Fin de la línea'), swap, label];
 }
 
-function fitFrame(f: El) {
+function fitFrame(old: El) {
+  const f = app.board.get(old.id);
+  if (!f) return;
   const inside = app.board.all().filter((e) => e.id !== f.id && e.type !== 'frame' && e.x < f.x + f.w && e.x + e.w > f.x && e.y < f.y + f.h && e.y + e.h > f.y);
   if (!inside.length) { toast('El marco está vacío'); return; }
   const pad = 40;
@@ -273,13 +278,16 @@ function hide() {
   bar.style.display = 'none';
 }
 
+let size = { width: 0, height: 0 };
+let shown: El[] = []; // lo seleccionado cuando se armó la barra
+
 function place() {
-  if (hidden) return;
+  if (hidden || app.dragging()) return;
   const b = app.selectionBounds();
   if (!b) return;
   const [x0, y0] = app.toScreen(b.x, b.y);
   const [x1] = app.toScreen(b.x + b.w, b.y);
-  const r = bar.getBoundingClientRect();
+  const r = size;
   let top = y0 - r.height - 28;
   if (app.selected()[0]?.type === 'frame') top -= 22;
   if (top < 70) {
@@ -298,13 +306,21 @@ function schedule() {
 
 app.on('selection', schedule);
 app.on('editing', schedule);
-app.on('camera', place);
-app.on('render', () => { if (!hidden) place(); });
-// cambios del documento (deshacer, edición) también refrescan los botones
-let lastSig = '';
+app.on('gesture-end', schedule);
+// cambios del documento (deshacer, edición) también refrescan los botones. Board.get entrega un objeto nuevo solo si el
+// elemento cambió, así que alcanza con comparar referencias; si solo se movió, la barra lo sigue sin rearmarse
+const GEO = new Set(['x', 'y', 'w', 'h', 'pts']);
+function sameStyle(a: El, b: El) {
+  if (a === b) return true;
+  const x = a as unknown as Record<string, unknown>, y = b as unknown as Record<string, unknown>;
+  for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (!GEO.has(k) && x[k] !== y[k]) return false;
+  return true;
+}
 app.on('render', () => {
-  const sig = app.selected().map((e) => JSON.stringify(e)).join('|');
-  if (sig !== lastSig) { lastSig = sig; if (!document.querySelector('.popover')) schedule(); }
+  if (app.dragging()) return;
+  const sel = app.selected();
+  if ((sel.length !== shown.length || sel.some((e, i) => !sameStyle(e, shown[i]))) && !document.querySelector('.popover')) schedule();
+  place();
 });
 app.on('pointerdown', () => { if (!hidden) bar.classList.add('dragging'); });
 document.addEventListener('pointerup', () => bar.classList.remove('dragging'));

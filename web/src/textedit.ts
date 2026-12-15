@@ -80,7 +80,6 @@ export function startEdit(id: string, initial?: string) {
       if (cur.type === 'text') patch.h = textHeight({ ...cur, text });
       app.board.update(id, patch);
       div.classList.toggle('empty', !text);
-      place();
     });
     div.classList.toggle('empty', !e.text);
     div.addEventListener('paste', (ev) => {
@@ -154,5 +153,4 @@ export function isEditing() {
   return editingId !== null;
 }
 
-app.on('camera', place);
 app.on('render', () => { if (editingId) place(); });

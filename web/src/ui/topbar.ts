@@ -2,7 +2,7 @@
 import { app, BG_COLORS } from '../app';
 import * as A from '../actions';
 import { exportBackup, exportCSV, exportMarkdown, exportPDF, exportPNG, importBackup } from '../io';
-import { newBoard, openBoard, saveNow, saveState } from '../session';
+import { deleteCurrent, newBoard, openBoard, saveNow, saveState } from '../session';
 import { storage, type BoardSummary } from '../storage';
 import { h, icon, iconButton, toast } from './dom';
 import { closePopovers, menu, popover, togglePopover, type MenuItem } from './menu';
@@ -165,24 +165,20 @@ async function duplicateBoard() {
   await saveNow();
   const { uid } = await import('../model');
   const t = app.board.title;
-  await openBoard(uid(), app.board.encode());
+  if (!(await openBoard(uid(), app.board.encode()))) return;
   app.board.title = t + ' (copia)';
   toast('Tablero duplicado');
 }
 
 async function deleteBoard() {
   const t = app.board.title;
-  const id = app.boardId;
   const yes = h('button.btn.danger', {}, 'Borrar');
   const no = h('button.btn', {}, 'Cancelar');
   const close = dialog('¿Borrar el tablero?', h('div.form', {}, h('p', {}, `"${t}" va a desaparecer de la lista. Queda una copia en el historial por si te arrepentís.`), h('div.row', {}, no, yes)));
   no.addEventListener('click', close);
   yes.addEventListener('click', async () => {
     close();
-    await storage.remove(id);
-    const list = await storage.list();
-    if (list[0]) await openBoard(list[0].id); else await newBoard();
-    toast('Tablero borrado');
+    if (await deleteCurrent()) toast('Tablero borrado');
   });
 }
 
@@ -250,19 +246,22 @@ const sidebar = h('aside.sidebar');
 let sidebarOpen = false;
 let filter: 'all' | 'starred' = 'all';
 
-export async function renderSidebar() {
-  const list = await storage.list();
+let boardsList: BoardSummary[] = [];
+/** `reload` en false: solo cambió el filtro o la búsqueda, alcanza con la lista que ya se tiene. */
+export async function renderSidebar(reload = true) {
+  if (reload) boardsList = await storage.list();
+  const list = boardsList;
   const st = starred();
   const q = (sidebar.querySelector('input') as HTMLInputElement | null)?.value?.toLowerCase() ?? '';
   const close = iconButton('menu', 'Cerrar', toggleSidebar, undefined, 'bottom');
   const plus = iconButton('plus', 'Tablero nuevo', async () => { await newBoard(); renderSidebar(); }, undefined, 'bottom');
   const nav = (key: typeof filter, ic: string, label: string) => {
     const b = h('button.nav' + (filter === key ? '.on' : ''), {}, icon(ic, 18), label);
-    b.addEventListener('click', () => { filter = key; renderSidebar(); });
+    b.addEventListener('click', () => { filter = key; renderSidebar(false); });
     return b;
   };
   const search = h('input.search', { placeholder: 'Buscar tableros', type: 'search', value: q }) as HTMLInputElement;
-  search.addEventListener('input', () => renderSidebar().then(() => { const i = sidebar.querySelector('input') as HTMLInputElement; i.focus(); i.setSelectionRange(i.value.length, i.value.length); }));
+  search.addEventListener('input', () => renderSidebar(false).then(() => { const i = sidebar.querySelector('input') as HTMLInputElement; i.focus(); i.setSelectionRange(i.value.length, i.value.length); }));
   search.addEventListener('keydown', (ev) => ev.stopPropagation());
   const items = list.filter((b: BoardSummary) => (filter === 'all' || st.has(b.id)) && (!q || b.title.toLowerCase().includes(q)));
   const boards = h('div.board-list', {}, ...items.map((b) => {

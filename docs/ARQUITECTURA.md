@@ -40,6 +40,29 @@ se fusionan sin conflictos (`tiza_core::board::merge`): es la base de la copia e
 - `textedit.ts` edición en el lugar (contenteditable escalado con la cámara).
 - `ui/` barras y paneles; `keys.ts` atajos; `io.ts` exportar/pegar; `templates.ts` formatos.
 
+## Rendimiento
+
+Todo lo que sigue se mide en el motor real (WebKitGTK), no en Chromium: `web/tests/velocidad.py`.
+
+- **Foto del tablero** (`photo.ts`). Fondo, grilla y elementos viven en un lienzo fuera de pantalla. Cada cuadro lo copia y
+  dibuja encima la selección, el trazo en curso y los cursores. Al desplazar, la foto se corre en píxeles enteros y se dibuja
+  solo la franja nueva; al editar, solo la zona que cambió (lo tocado, sus conectores y, si tenía relleno, lo que tiene encima).
+  La cámara se mueve de a píxeles físicos enteros para que eso dé exactamente lo mismo que repintar.
+- **`Board.touched`** anota qué elementos cambiaron desde la última foto, con su versión anterior. Los elementos son inmutables:
+  un objeto distinto significa que cambió, y por eso las cachés de `render.ts` son `WeakMap` por elemento.
+- **Nada se hereda al dibujar**: `drawElement` fija punta y unión de línea. Si un elemento depende del anterior, repintar una
+  zona da distinto que repintar todo.
+- **Arrastres en memoria**: `board.preview(id, cambio)` durante el gesto y `commitPreview()` al soltar. `app.settle()` cierra un
+  gesto a medias; hay que llamarlo antes de deshacer, borrar, copiar o guardar.
+- **Zoom**: cada escala obliga a generar todas las letras. Mientras dura el gesto se usan escalas fijas de a 3 % (nítidas, con
+  hasta 1,5 % de error en el ancho) y los trazos iguales se dibujan juntos; a los 140 ms de frenar se repinta exacto.
+- **Guardado**: espera a que termine el gesto (tope de 15 s) y los comandos de disco corren fuera del hilo de la ventana. Al
+  cerrar, la ventana espera a que se guarde lo último (tope de 3 s).
+- **Compactación** (`Board.compacted`): al abrir un archivo de más de 200 KB con más de 4 valores borrados por cada vivo, se
+  rehace el documento sin restos, se compara todo y, si algo difiere, sigue el original. No se escribe al abrir; antes del primer
+  guardado el original va al historial. **Cuando haya Drive o salas, un tablero compartido no se puede compactar**: pierde el
+  parentesco con las otras copias y al fusionar no se reconocerían los cambios.
+
 ## Asistentes y puente MCP
 
 ```
@@ -97,5 +120,9 @@ abajo (`placeFollowers`), sin taparse entre sí ni a los que están dibujando.
 ## Pruebas
 
 - `cargo test --workspace`: núcleo (fusión, archivo, reconocimiento) y almacenamiento.
+- `web/tests/igualdad.mjs`: cientos de acciones al azar con semilla fija (`SEMILLA`, `PASOS`, `ESCALA`); después de cada una, la
+  foto tiene que ser igual a repintar todo.
+- `web/tests/velocidad.py <dist> <tablero.tiza | sintetico:5000 | notas:300>`: milisegundos entre cuadros en WebKitGTK. Correr en
+  `gamescope --backend headless -W 1920 -H 1080 --`.
 - `web/tests/drive.mjs`: maneja un Chromium sin ventana por CDP (sin dependencias) y corre escenarios
   (`basico.mjs`, `menus.mjs`, `mcp.mjs`, `sesion.mjs`: chat con una sesión vinculada, sin Claude) que hacen clics reales y sacan capturas. Requiere `npm --prefix web run build && npx --prefix web vite preview --port 5199`.

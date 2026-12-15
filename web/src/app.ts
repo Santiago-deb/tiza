@@ -71,6 +71,14 @@ export class App {
   styleClipboard: Partial<El> | null = null;
   /** Elementos efímeros que no se guardan: láser, cursores, reacciones. */
   overlays: { draw: (ctx: CanvasRenderingContext2D) => boolean }[] = [];
+  // los define el lienzo (canvas.ts)
+  busy = () => false;
+  dragging = () => false;
+  /** Un gesto del usuario está juntando cambios en una sola entrada de deshacer. */
+  grouping = false;
+  /** Un agente está en medio de una acción (que se deshace entera). */
+  agentActing = () => false;
+  settle = () => {};
   private listeners = new Map<string, Set<() => void>>();
   private frame = 0;
 
@@ -169,9 +177,15 @@ export class App {
 
   zoomTo(zoom: number) { this.zoomAt(innerWidth / 2, innerHeight / 2, zoom); }
 
+  private rest = { x: 0, y: 0 };
+  /** Desplaza en píxeles enteros (lo que sobra queda para la próxima): así se puede correr la foto del tablero sin redibujarla. */
   pan(dx: number, dy: number) {
-    this.cam.x -= dx / this.cam.zoom;
-    this.cam.y -= dy / this.cam.zoom;
+    const dpr = devicePixelRatio || 1;
+    const fx = dx * dpr + this.rest.x, fy = dy * dpr + this.rest.y;
+    const ix = Math.round(fx), iy = Math.round(fy);
+    this.rest = { x: fx - ix, y: fy - iy };
+    this.cam.x -= ix / dpr / this.cam.zoom;
+    this.cam.y -= iy / dpr / this.cam.zoom;
     this.emit('camera');
     this.redraw();
   }

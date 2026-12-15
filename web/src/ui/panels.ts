@@ -10,9 +10,9 @@ import { closePopovers, popover, togglePopover } from './menu';
 
 // --- diálogo genérico ---
 
-export function dialog(title: string, body: HTMLElement, wide = false): () => void {
+export function dialog(title: string, body: HTMLElement, wide = false, onClose?: () => void): () => void {
   closePopovers();
-  const close = () => { back.remove(); document.removeEventListener('keydown', esc, true); };
+  const close = () => { back.remove(); document.removeEventListener('keydown', esc, true); onClose?.(); };
   const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape') { ev.stopPropagation(); close(); } };
   const x = h('button.icon-btn', { 'aria-label': 'Cerrar' }, icon('x'));
   x.addEventListener('click', close);
@@ -309,7 +309,7 @@ export async function openHistory() {
       const bytes = await storage.snapshot(app.boardId, s.at);
       const { uid } = await import('../model');
       const title = app.board.title;
-      await openBoard(uid(), bytes);
+      if (!(await openBoard(uid(), bytes))) return;
       app.board.title = `${title} (versión ${new Date(s.at).toLocaleString()})`;
       close();
       toast('Versión restaurada como tablero aparte');

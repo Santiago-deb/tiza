@@ -2,6 +2,29 @@
 
 Registro vivo para retomar. Plan completo: fases 0 a 6.
 
+## 2026-12-15 — Rendimiento
+
+Medido en WebKitGTK a 1920×1080 con un tablero real de 967 elementos en tema oscuro (mediana, zoom de 100 % a 40 %):
+
+| milisegundos entre cuadros (16 = 60 por segundo) | antes | ahora |
+|---|---|---|
+| Lápiz, en el aire o dibujando | 29 a 49 | 16 a 17 |
+| Desplazar | 30 a 50 | 17 |
+| Arrastrar 1 elemento / 50 | 54 / 49 | 17 / 20 |
+| Arrastrar 300 | 57 | 29 |
+| Zoom | 76 a 125 | 33 a 44 |
+
+- Cómo: ver «Rendimiento» en `ARQUITECTURA.md`. Se ve igual: 62 imágenes contra la versión anterior (claro y oscuro, 6 zooms, 3
+  escalas) sin un píxel distinto, y 1.150 acciones al azar con `igualdad.mjs`.
+- Arrastrar 300 elementos escribía 1,1 MB en el archivo; ahora 11 KB. Los archivos ya inflados se limpian solos al abrirlos
+  (1,8 MB → 0,33 MB, mismo contenido) y el original queda en el historial.
+- Datos: ya no se pierde lo editado mientras carga otro tablero; si no se puede guardar, avisa, reintenta, y no cambia de tablero
+  ni se cierra sin preguntar; un tablero borrado con cambios pendientes ya no reaparece; uno que no se pudo leer ya no se abre vacío.
+- Único cambio visible: la barra de la selección se esconde mientras se arrastra.
+- Flojo todavía: zoom (33 a 44 ms; con 300 notas de texto, igual que antes, 43 a 49) y arrastrar cientos de notas juntas (59 ms).
+- Probado y descartado: sacar el hinting (cambia la letra), imagen escalada durante el zoom (borrosa), WebGL.
+- Detectado, sin corregir: duplicar o pegar da el mismo `z` a todo lo pegado.
+
 ## 2026-12-14 — Cursores de agentes
 
 - El cursor de una sesión de Claude Code aparece solo cuando se le pide algo en Tiza (antes: con tener la sesión abierta).

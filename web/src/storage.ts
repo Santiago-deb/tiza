@@ -7,7 +7,8 @@ export interface Snapshot { at: number; bytes: number }
 export interface Storage {
   list(): Promise<BoardSummary[]>;
   load(id: string): Promise<Uint8Array>;
-  save(id: string, bytes: Uint8Array, title: string, count: number): Promise<void>;
+  /** `keep`: respaldar sí o sí la versión anterior en el historial. */
+  save(id: string, bytes: Uint8Array, title: string, count: number, keep?: boolean): Promise<void>;
   remove(id: string): Promise<void>;
   history(id: string): Promise<Snapshot[]>;
   snapshot(id: string, at: number): Promise<Uint8Array>;
@@ -23,7 +24,9 @@ async function tauriInvoke<T>(cmd: string, args?: unknown, opts?: { headers: Rec
 class TauriStorage implements Storage {
   list() { return tauriInvoke<BoardSummary[]>('list_boards'); }
   async load(id: string) { return new Uint8Array(await tauriInvoke<ArrayBuffer>('load_board', { id })); }
-  save(id: string, bytes: Uint8Array) { return tauriInvoke<void>('save_board', bytes, { headers: { 'tiza-id': id } }); }
+  save(id: string, bytes: Uint8Array, _title: string, _count: number, keep = false) {
+    return tauriInvoke<void>('save_board', bytes, { headers: { 'tiza-id': id, ...(keep && { 'tiza-keep': '1' }) } });
+  }
   remove(id: string) { return tauriInvoke<void>('delete_board', { id }); }
   history(id: string) { return tauriInvoke<Snapshot[]>('board_history', { id }); }
   async snapshot(id: string, at: number) { return new Uint8Array(await tauriInvoke<ArrayBuffer>('load_snapshot', { id, at: String(at) })); }
@@ -60,10 +63,10 @@ class IdbStorage implements Storage {
   async load(id: string) {
     return ((await this.tx('boards', 'readonly', (s) => s.get(id))) as Uint8Array) ?? new Uint8Array();
   }
-  async save(id: string, bytes: Uint8Array, title: string, count: number) {
+  async save(id: string, bytes: Uint8Array, title: string, count: number, keep = false) {
     const prev = (await this.tx('meta', 'readonly', (s) => s.get(id))) as BoardSummary | undefined;
     const hist = await this.history(id);
-    if (prev && Date.now() - (hist[0]?.at ?? 0) > SNAP_MS) {
+    if (prev && (keep || Date.now() - (hist[0]?.at ?? 0) > SNAP_MS)) {
       const old = await this.load(id);
       await this.tx('history', 'readwrite', (s) => s.put(old, `${id}/${Date.now()}`));
     }
